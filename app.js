@@ -63,6 +63,9 @@ let otherLastReadAt = null;
 let readStateKnown = false;
 let markReadTimer = null;
 
+// ID pengguna yang memiliki Lencana Terverifikasi.
+let verifiedUsers = new Set();
+
 const BLOCK_DURATIONS = [
   { label: "30 Detik", seconds: 30 },
   { label: "1 Menit", seconds: 60 },
@@ -245,8 +248,8 @@ $("username-form").addEventListener("submit", async (event) => {
 // ==========================================
 
 async function enterChat() {
-  $("my-username").textContent =
-    "@" + currentProfile.username;
+  await loadVerifiedUsers([currentUser.id]);
+  updateVerifiedUi();
 
   showScreen("chat");
 
@@ -309,6 +312,13 @@ async function subscribeToInbox() {
         scheduleInboxRefresh();
       }
     )
+    .on(
+      "postgres_changes",
+      { event: "*", schema: "public", table: "verified_users" },
+      (payload) => {
+        handleVerifiedChange(payload);
+      }
+    )
     .subscribe((status) => {
       if (status === "CHANNEL_ERROR") {
         toast("Realtime inbox gagal terhubung.");
@@ -356,6 +366,8 @@ async function searchUsers(term) {
     return;
   }
 
+  await loadVerifiedUsers(data.map((profile) => profile.id));
+
   data.forEach((profile) => {
     const button = document.createElement("button");
 
@@ -363,6 +375,10 @@ async function searchUsers(term) {
 
     const name = document.createElement("span");
     name.textContent = "@" + profile.username;
+
+    if (isVerified(profile.id)) {
+      name.append(" ", verifiedBadge(14));
+    }
 
     const action = document.createElement("span");
     action.className = "start-label";
@@ -492,6 +508,8 @@ async function loadConversations() {
     renderEmptyConversations(list);
     return;
   }
+
+  await loadVerifiedUsers(otherIds);
 
   const { data: profiles, error: profilesError } = await db
     .from("profiles")
@@ -662,6 +680,10 @@ function buildConversationItem(id, profile, lastMessage) {
   top.className = "conversation-top";
   top.append(name);
 
+  if (isVerified(profile.id)) {
+    top.append(verifiedBadge(15));
+  }
+
   // Jam pesan terakhir (waktu server).
   if (lastMessage && !blockedByMe) {
     const time = document.createElement("span");
@@ -760,7 +782,7 @@ async function openConversation(conversationId, profile) {
   activeConversationId = conversationId;
   activeProfile = profile;
 
-  $("active-username").textContent = displayName(profile);
+  renderActiveName();
 
   $("chat-placeholder").classList.add("hidden");
   $("active-chat").classList.remove("hidden");
@@ -840,6 +862,7 @@ async function openConversation(conversationId, profile) {
 
   await loadConversations();
   applyChatBlockState();
+  renderActiveName();
 }
 
 
@@ -1926,7 +1949,7 @@ async function saveAlias(profile, value) {
     await loadConversations();
 
     if (activeProfile?.id === profile.id) {
-      $("active-username").textContent = displayName(profile);
+      renderActiveName();
     }
 
     toast(value.trim() ? "Alias disimpan." : "Alias dihapus.");
@@ -2041,6 +2064,225 @@ window.addEventListener("focus", scheduleMarkRead);
 
 
 // ==========================================
+// LENCANA TERVERIFIKASI
+// ==========================================
+
+function isVerified(userId) {
+  return verifiedUsers.has(userId);
+}
+
+// Ikon lencana biru (konstanta statis, bukan input pengguna).
+function verifiedBadge(size = 16) {
+  const span = document.createElement("span");
+
+  span.className = "verified-badge";
+  span.title = "Akun terverifikasi";
+  span.innerHTML =
+    '<svg viewBox="0 0 24 24" width="' + size + '" height="' + size +
+    '" role="img" aria-label="Terverifikasi">' +
+    '<path fill="#1d9bf0" d="M3.85 8.62a4 4 0 0 1 4.78-4.77 4 4 0 0 1 6.74 0 4 4 0 0 1 4.78 4.78 4 4 0 0 1 0 6.74 4 4 0 0 1-4.77 4.78 4 4 0 0 1-6.75 0 4 4 0 0 1-4.78-4.77 4 4 0 0 1 0-6.76Z"/>' +
+    '<path fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" ' +
+    'stroke-linejoin="round" d="m9 12 2 2 4-4"/></svg>';
+
+  return span;
+}
+
+// Ambil status verifikasi untuk daftar ID (menggantikan status lama).
+async function loadVerifiedUsers(ids) {
+  const unique = [...new Set(ids)].filter(Boolean);
+
+  if (!unique.length) return;
+
+  const { data, error } = await db
+    .from("verified_users")
+    .select("user_id")
+    .in("user_id", unique);
+
+  if (error) {
+    console.warn("verified_users belum siap:", error);
+    return;
+  }
+
+  unique.forEach((id) => verifiedUsers.delete(id));
+  data.forEach((row) => verifiedUsers.add(row.user_id));
+}
+
+function renderMyUsername() {
+  const element = $("my-username");
+
+  if (!element || !currentProfile) return;
+
+  element.textContent = "@" + currentProfile.username;
+
+  if (isVerified(currentUser.id)) {
+    element.append(" ", verifiedBadge(14));
+  }
+}
+
+function renderActiveName() {
+  const element = $("active-username");
+
+  if (!element || !activeProfile) return;
+
+  element.textContent = displayName(activeProfile);
+
+  if (isVerified(activeProfile.id)) {
+    element.append(" ", verifiedBadge(16));
+  }
+}
+
+// Ikon di pojok kanan atas: warna normal -> biru setelah terverifikasi.
+function updateVerifiedUi() {
+  const button = $("verify-button");
+
+  if (button && currentUser) {
+    const verified = isVerified(currentUser.id);
+
+    button.classList.toggle("verified", verified);
+
+    button.title = verified
+      ? "Akun terverifikasi"
+      : "Klaim Lencana Terverifikasi";
+  }
+
+  renderMyUsername();
+  renderActiveName();
+}
+
+// Perubahan lencana dari realtime (klaim baru / dicabut admin).
+function handleVerifiedChange(payload) {
+  const row = payload.eventType === "DELETE" ? payload.old : payload.new;
+
+  if (!row?.user_id) return;
+
+  if (payload.eventType === "DELETE") {
+    verifiedUsers.delete(row.user_id);
+  } else {
+    verifiedUsers.add(row.user_id);
+  }
+
+  updateVerifiedUi();
+  scheduleInboxRefresh();
+}
+
+function formatBadgeCode(value) {
+  const clean = value
+    .replace(/[^A-Za-z0-9]/g, "")
+    .toUpperCase()
+    .slice(0, 20);
+
+  return clean.match(/.{1,5}/g)?.join("-") ?? "";
+}
+
+function openBadgeModal() {
+  // Sudah terverifikasi: hanya tampilkan info.
+  if (isVerified(currentUser.id)) {
+    const holder = document.createElement("div");
+
+    holder.style.display = "grid";
+    holder.style.placeItems = "center";
+    holder.style.padding = "6px 0";
+    holder.append(verifiedBadge(64));
+
+    openModal({
+      title: "Akun Terverifikasi",
+      text: "Akun Anda sudah memiliki Lencana Terverifikasi.",
+      content: holder,
+      actions: [{ label: "Tutup", kind: "ghost" }]
+    });
+
+    return;
+  }
+
+  const input = document.createElement("input");
+
+  input.type = "text";
+  input.maxLength = 30;
+  input.placeholder = "XXXXX-XXXXX-XXXXX-XXXXX";
+  input.autocomplete = "off";
+  input.autocapitalize = "characters";
+  input.spellcheck = false;
+  input.style.letterSpacing = "1px";
+  input.style.textAlign = "center";
+
+  input.addEventListener("input", () => {
+    input.value = formatBadgeCode(input.value);
+  });
+
+  const error = document.createElement("p");
+
+  error.className = "error-message";
+
+  const wrapper = document.createElement("div");
+
+  wrapper.style.display = "grid";
+  wrapper.style.gap = "6px";
+  wrapper.append(input, error);
+
+  let saving = false;
+
+  const claim = async () => {
+    if (saving) return;
+
+    const code = input.value.replace(/[^A-Za-z0-9]/g, "").toUpperCase();
+
+    error.textContent = "";
+
+    if (code.length !== 20) {
+      error.textContent = "Kode harus 20 karakter.";
+      return;
+    }
+
+    saving = true;
+
+    try {
+      const { error: claimError } = await db.rpc("claim_verified_badge", {
+        code
+      });
+
+      if (claimError) throw claimError;
+
+      verifiedUsers.add(currentUser.id);
+
+      closeModal();
+      updateVerifiedUi();
+      toast("Selamat! Akun Anda kini terverifikasi.");
+
+    } catch (err) {
+      console.error(err);
+      error.textContent = err?.message || "Terjadi kesalahan.";
+
+    } finally {
+      saving = false;
+    }
+  };
+
+  input.addEventListener("keydown", (event) => {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      claim();
+    }
+  });
+
+  openModal({
+    title: "Klaim Lencana Terverifikasi",
+    text:
+      "Masukkan kode lisensi dari admin. Setiap kode hanya bisa " +
+      "digunakan satu kali.",
+    content: wrapper,
+    actions: [
+      { label: "Klaim", kind: "primary", keepOpen: true, onClick: claim },
+      { label: "Batal", kind: "ghost" }
+    ]
+  });
+
+  setTimeout(() => input.focus(), 0);
+}
+
+$("verify-button")?.addEventListener("click", openBadgeModal);
+
+
+// ==========================================
 // GANTI USERNAME
 // ==========================================
 
@@ -2097,7 +2339,7 @@ function openUsernameModal() {
       if (updateError) throw updateError;
 
       currentProfile = data;
-      $("my-username").textContent = "@" + data.username;
+      renderMyUsername();
 
       closeModal();
       toast("Username diganti menjadi @" + data.username + ".");
