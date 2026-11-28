@@ -216,3 +216,8 @@ input:focus, textarea:focus { border-color: var(--green); }
 .conversation-top { gap: 2px; }
 .conversation-top .conversation-name { flex: 0 1 auto; }
 .conversation-time { margin-left: auto; }
+
+.verified-badge { margin-left: 0; }
+.conversation-top { gap: 0; }
+.conversation-top .verified-badge { margin-left: 2px; }
+.conversation-time { margin-left: auto; padding-left: 8px; }
