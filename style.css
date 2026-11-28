@@ -212,7 +212,7 @@ input:focus, textarea:focus { border-color: var(--green); }
 
 .icon-button.verified .badge-shape { fill: #1d9bf0; stroke: #1d9bf0; }
 .icon-button.verified .badge-check { stroke: #fff; }
-.verified-badge { display: inline-flex; vertical-align: -3px; flex: 0 0 auto; margin-left: 3px; }
-.conversation-top { gap: 6px; }
+.verified-badge { display: inline-flex; vertical-align: -3px; flex: 0 0 auto; margin-left: 0px; }
+.conversation-top { gap: 2px; }
 .conversation-top .conversation-name { flex: 0 1 auto; }
 .conversation-time { margin-left: auto; }
