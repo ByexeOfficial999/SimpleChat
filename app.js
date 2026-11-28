@@ -22,6 +22,17 @@ let searchTimer = null;
 let toastTimer = null;
 let inboxRefreshTimer = null;
 
+// Pesan yang disembunyikan "untuk saya" pada percakapan aktif.
+let hiddenMessageIds = new Set();
+
+function scheduleInboxRefresh() {
+  clearTimeout(inboxRefreshTimer);
+
+  inboxRefreshTimer = setTimeout(() => {
+    loadConversations();
+  }, 200);
+}
+
 
 // ==========================================
 // UTILITIES
@@ -220,11 +231,7 @@ async function subscribeToInbox() {
       () => {
         // Small delay gives the database transaction time
         // to become visible to subsequent SELECT queries.
-        clearTimeout(inboxRefreshTimer);
-
-        inboxRefreshTimer = setTimeout(() => {
-          loadConversations();
-        }, 200);
+        scheduleInboxRefresh();
       }
     )
     .subscribe((status) => {
@@ -385,15 +392,36 @@ async function loadConversations() {
     return;
   }
 
+  // Chat yang pesan pertamanya belum dikirim: lawan bicara belum
+  // jadi anggota, tapi tercatat di kolom pending_user_id.
+  const { data: pendingRows, error: pendingError } = await db
+    .from("conversations")
+    .select("id, pending_user_id")
+    .in("id", ids);
+
+  if (pendingError) {
+    console.warn("Kolom pending_user_id belum siap:", pendingError);
+  }
+
+  const pendingMap = new Map(
+    (pendingRows || [])
+      .filter(row => row.pending_user_id)
+      .map(row => [row.id, row.pending_user_id])
+  );
+
   const otherIds = [
-    ...new Set(
-      allMembers
+    ...new Set([
+      ...allMembers
         .filter(member => member.user_id !== currentUser.id)
-        .map(member => member.user_id)
-    )
+        .map(member => member.user_id),
+      ...pendingMap.values()
+    ])
   ];
 
-  if (!otherIds.length) return;
+  if (!otherIds.length) {
+    renderEmptyConversations(list);
+    return;
+  }
 
   const { data: profiles, error: profilesError } = await db
     .from("profiles")
@@ -424,10 +452,25 @@ async function loadConversations() {
     }
   });
 
+  // Percakapan pending: tampilkan profil target.
+  pendingMap.forEach((userId, conversationId) => {
+    const profile = profileMap.get(userId);
+
+    if (profile && !conversationMap.has(conversationId)) {
+      conversationMap.set(conversationId, profile);
+    }
+  });
+
+  list.replaceChildren();
+
+  let rendered = 0;
+
   for (const id of ids) {
     const profile = conversationMap.get(id);
 
     if (!profile) continue;
+
+    rendered++;
 
     const button = document.createElement("button");
 
@@ -458,6 +501,22 @@ async function loadConversations() {
 
     list.append(button);
   }
+
+  if (!rendered) {
+    renderEmptyConversations(list);
+  }
+}
+
+function renderEmptyConversations(list) {
+  list.replaceChildren();
+
+  const empty = document.createElement("p");
+
+  empty.className = "muted empty-hint";
+  empty.textContent =
+    "Belum ada percakapan. Cari username untuk memulai.";
+
+  list.append(empty);
 }
 
 
@@ -497,6 +556,19 @@ async function openConversation(conversationId, profile) {
         appendMessage(payload.new);
       }
     )
+    .on(
+      "postgres_changes",
+      {
+        event: "DELETE",
+        schema: "public",
+        table: "messages"
+      },
+      (payload) => {
+        // Event DELETE tidak bisa difilter, jadi cukup hapus
+        // dari layar kalau pesannya memang sedang tampil.
+        removeMessageElement(payload.old?.id);
+      }
+    )
     .subscribe((status) => {
       if (status === "CHANNEL_ERROR") {
         toast("Koneksi realtime pesan bermasalah.");
@@ -534,6 +606,20 @@ async function loadMessages() {
     return;
   }
 
+  const { data: hiddenRows, error: hiddenError } = await db
+    .from("message_hidden")
+    .select("message_id")
+    .eq("user_id", currentUser.id)
+    .eq("conversation_id", activeConversationId);
+
+  if (hiddenError) {
+    console.warn("message_hidden belum siap:", hiddenError);
+  }
+
+  hiddenMessageIds = new Set(
+    (hiddenRows || []).map((row) => row.message_id)
+  );
+
   data.forEach(appendMessage);
 
   box.scrollTop = box.scrollHeight;
@@ -551,6 +637,8 @@ function appendMessage(message) {
   ) {
     return;
   }
+
+  if (hiddenMessageIds.has(message.id)) return;
 
   const box = $("messages");
 
@@ -572,6 +660,7 @@ function appendMessage(message) {
   bubble.dataset.messageId = message.id;
 
   const content = document.createElement("div");
+  content.className = "message-text";
   content.textContent = String(message.content ?? "");
 
   const time = document.createElement("span");
@@ -580,6 +669,14 @@ function appendMessage(message) {
   time.textContent = formatTime(message.created_at);
 
   bubble.append(content, time);
+
+  bubble.addEventListener("click", (event) => {
+    // Jangan ganggu user yang sedang menyeleksi teks.
+    if (String(window.getSelection()).length > 0) return;
+
+    event.stopPropagation();
+    openMessageMenu(event, message);
+  });
 
   box.append(bubble);
 
@@ -604,7 +701,7 @@ $("message-form").addEventListener("submit", async (event) => {
     return;
   }
 
-  const button = event.submitter;
+  const button = $("message-form").querySelector(".send-button");
 
   button.disabled = true;
 
@@ -626,6 +723,7 @@ $("message-form").addEventListener("submit", async (event) => {
     appendMessage(savedMessage);
 
     input.value = "";
+    autoResizeInput();
     input.focus();
 
   } catch (error) {
@@ -640,6 +738,200 @@ $("message-form").addEventListener("submit", async (event) => {
     button.disabled = false;
   }
 });
+
+
+// ==========================================
+// MULTILINE INPUT
+// ==========================================
+
+const messageInput = $("message-input");
+
+function autoResizeInput() {
+  messageInput.style.height = "auto";
+  messageInput.style.height =
+    Math.min(messageInput.scrollHeight, 140) + "px";
+}
+
+messageInput.addEventListener("input", autoResizeInput);
+
+messageInput.addEventListener("keydown", (event) => {
+  const isTouchDevice =
+    window.matchMedia("(pointer: coarse)").matches;
+
+  // Desktop: Enter = kirim, Shift+Enter = baris baru.
+  // HP/tablet: Enter = baris baru, kirim lewat tombol ➤.
+  if (
+    event.key === "Enter" &&
+    !event.shiftKey &&
+    !event.isComposing &&
+    !isTouchDevice
+  ) {
+    event.preventDefault();
+    $("message-form").requestSubmit();
+  }
+});
+
+
+// ==========================================
+// MESSAGE MENU (SALIN / HAPUS)
+// ==========================================
+
+const messageMenu = document.createElement("div");
+
+messageMenu.className = "message-menu hidden";
+document.body.append(messageMenu);
+
+function closeMessageMenu() {
+  messageMenu.classList.add("hidden");
+  messageMenu.replaceChildren();
+}
+
+function addMenuItem(label, handler, danger = false) {
+  const button = document.createElement("button");
+
+  button.type = "button";
+  button.textContent = label;
+
+  if (danger) button.classList.add("danger");
+
+  button.addEventListener("click", async () => {
+    closeMessageMenu();
+    await handler();
+  });
+
+  messageMenu.append(button);
+}
+
+function openMessageMenu(event, message) {
+  messageMenu.replaceChildren();
+
+  addMenuItem("Salin", () => copyMessage(message));
+
+  addMenuItem("Hapus untuk saya", () => hideMessageForMe(message));
+
+  if (message.sender_id === currentUser.id) {
+    addMenuItem(
+      "Hapus untuk semua orang",
+      () => deleteMessageForEveryone(message),
+      true
+    );
+  }
+
+  messageMenu.classList.remove("hidden");
+
+  // Posisikan di dekat klik, tapi tetap di dalam layar.
+  const rect = messageMenu.getBoundingClientRect();
+  const margin = 8;
+
+  const left = Math.min(
+    Math.max(margin, event.clientX),
+    window.innerWidth - rect.width - margin
+  );
+
+  const top = Math.min(
+    Math.max(margin, event.clientY),
+    window.innerHeight - rect.height - margin
+  );
+
+  messageMenu.style.left = left + "px";
+  messageMenu.style.top = top + "px";
+}
+
+document.addEventListener("click", (event) => {
+  if (!messageMenu.contains(event.target)) closeMessageMenu();
+});
+
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape") closeMessageMenu();
+});
+
+$("messages").addEventListener("scroll", closeMessageMenu);
+window.addEventListener("resize", closeMessageMenu);
+
+function removeMessageElement(messageId) {
+  if (!messageId) return;
+
+  $("messages")
+    .querySelector(`[data-message-id="${CSS.escape(messageId)}"]`)
+    ?.remove();
+}
+
+async function copyMessage(message) {
+  const text = String(message.content ?? "");
+
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch {
+    // Fallback untuk browser/konteks yang tidak mengizinkan clipboard API.
+    const area = document.createElement("textarea");
+
+    area.value = text;
+    area.style.position = "fixed";
+    area.style.opacity = "0";
+
+    document.body.append(area);
+    area.select();
+
+    const ok = document.execCommand("copy");
+
+    area.remove();
+
+    if (!ok) {
+      toast("Gagal menyalin pesan.");
+      return;
+    }
+  }
+
+  toast("Pesan disalin.");
+}
+
+async function hideMessageForMe(message) {
+  try {
+    const { error } = await db.from("message_hidden").insert({
+      user_id: currentUser.id,
+      message_id: message.id,
+      conversation_id: message.conversation_id || activeConversationId
+    });
+
+    if (error) throw error;
+
+    hiddenMessageIds.add(message.id);
+    removeMessageElement(message.id);
+
+  } catch (error) {
+    console.error(error);
+    toast("Gagal menghapus pesan: " + readableError(error));
+  }
+}
+
+async function deleteMessageForEveryone(message) {
+  const confirmed = window.confirm(
+    "Hapus pesan ini untuk semua orang?"
+  );
+
+  if (!confirmed) return;
+
+  try {
+    const { data, error } = await db
+      .from("messages")
+      .delete()
+      .eq("id", message.id)
+      .eq("sender_id", currentUser.id)
+      .select("id");
+
+    if (error) throw error;
+
+    if (!data?.length) {
+      throw new Error("Pesan tidak dapat dihapus.");
+    }
+
+    removeMessageElement(message.id);
+
+  } catch (error) {
+    console.error(error);
+    toast("Gagal menghapus pesan: " + readableError(error));
+  }
+}
 
 
 // ==========================================
