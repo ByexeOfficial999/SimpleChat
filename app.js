@@ -289,6 +289,21 @@ async function subscribeToInbox() {
         handleChatEvent(payload.new);
       }
     )
+    .on(
+      "postgres_changes",
+      { event: "INSERT", schema: "public", table: "messages" },
+      () => {
+        // Pesan baru (terkirim/diterima) -> pratinjau & jam di list ikut berubah.
+        scheduleInboxRefresh();
+      }
+    )
+    .on(
+      "postgres_changes",
+      { event: "DELETE", schema: "public", table: "messages" },
+      () => {
+        scheduleInboxRefresh();
+      }
+    )
     .subscribe((status) => {
       if (status === "CHANNEL_ERROR") {
         toast("Realtime inbox gagal terhubung.");
@@ -512,7 +527,15 @@ async function loadConversations() {
     .map(id => ({ id, profile: conversationMap.get(id) }))
     .filter(entry => entry.profile);
 
-  // Chat yang dipin selalu di atas (urut berdasarkan waktu pin).
+  const lastMessages = await loadLastMessages(entries.map(e => e.id));
+
+  const lastTime = (id) => {
+    const last = lastMessages.get(id);
+
+    return last ? new Date(last.created_at).getTime() : 0;
+  };
+
+  // Chat yang dipin di atas (urut waktu pin), sisanya urut pesan terbaru.
   entries.sort((a, b) => {
     const pinA = chatPrefs.get(a.profile.id)?.pinned_at;
     const pinB = chatPrefs.get(b.profile.id)?.pinned_at;
@@ -520,7 +543,8 @@ async function loadConversations() {
     if (pinA && pinB) return new Date(pinA) - new Date(pinB);
     if (pinA) return -1;
     if (pinB) return 1;
-    return 0;
+
+    return lastTime(b.id) - lastTime(a.id);
   });
 
   list.replaceChildren();
@@ -531,11 +555,78 @@ async function loadConversations() {
   }
 
   entries.forEach(({ id, profile }) => {
-    list.append(buildConversationItem(id, profile));
+    list.append(buildConversationItem(id, profile, lastMessages.get(id)));
   });
 }
 
-function buildConversationItem(id, profile) {
+// Pesan terakhir tiap percakapan (melewati pesan yang saya hapus "untuk saya").
+async function loadLastMessages(ids) {
+  const results = await Promise.all(
+    ids.map(async (id) => {
+      const { data, error } = await db
+        .from("messages")
+        .select("id, sender_id, content, created_at")
+        .eq("conversation_id", id)
+        .order("created_at", { ascending: false })
+        .limit(10);
+
+      return [id, error ? [] : data];
+    })
+  );
+
+  let hidden = new Set();
+
+  if (ids.length) {
+    const { data } = await db
+      .from("message_hidden")
+      .select("message_id")
+      .eq("user_id", currentUser.id)
+      .in("conversation_id", ids);
+
+    hidden = new Set((data || []).map((row) => row.message_id));
+  }
+
+  const map = new Map();
+
+  results.forEach(([id, rows]) => {
+    const last = rows.find((row) => !hidden.has(row.id));
+
+    if (last) map.set(id, last);
+  });
+
+  return map;
+}
+
+// Jam untuk hari ini, "Kemarin", nama hari (minggu ini), selain itu tanggal.
+function formatListTime(value) {
+  const date = new Date(value);
+  const now = new Date();
+
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const day = new Date(date.getFullYear(), date.getMonth(), date.getDate());
+  const diffDays = Math.round((today - day) / 86400000);
+
+  if (diffDays <= 0) {
+    return date.toLocaleTimeString("id-ID", {
+      hour: "2-digit",
+      minute: "2-digit"
+    });
+  }
+
+  if (diffDays === 1) return "Kemarin";
+
+  if (diffDays < 7) {
+    return date.toLocaleDateString("id-ID", { weekday: "long" });
+  }
+
+  return date.toLocaleDateString("id-ID", {
+    day: "2-digit",
+    month: "2-digit",
+    year: "2-digit"
+  });
+}
+
+function buildConversationItem(id, profile, lastMessage) {
   const prefs = chatPrefs.get(profile.id);
   const blockedByMe = isBlockActive(blocksByMe.get(profile.id));
 
@@ -562,7 +653,21 @@ function buildConversationItem(id, profile) {
     name.append(" - Blokir ", svgIcon("ban", 15));
   }
 
-  meta.append(name);
+  const top = document.createElement("span");
+  top.className = "conversation-top";
+  top.append(name);
+
+  // Jam pesan terakhir (waktu server).
+  if (lastMessage && !blockedByMe) {
+    const time = document.createElement("span");
+
+    time.className = "conversation-time";
+    time.textContent = formatListTime(lastMessage.created_at);
+
+    top.append(time);
+  }
+
+  meta.append(top);
 
   if (prefs?.alias) {
     const sub = document.createElement("span");
@@ -573,16 +678,43 @@ function buildConversationItem(id, profile) {
     meta.append(sub);
   }
 
-  button.append(avatar, meta);
+  // Baris bawah: pratinjau pesan terakhir + ikon pin.
+  const bottom = document.createElement("span");
+  bottom.className = "conversation-bottom";
+
+  const preview = document.createElement("span");
+  preview.className = "conversation-preview";
+
+  if (blockedByMe) {
+    preview.textContent = "";
+  } else if (isBlockActive(blocksOnMe.get(profile.id))) {
+    // Isi chat disembunyikan dari pihak yang diblokir.
+    preview.textContent = "Obrolan diblokir";
+    preview.classList.add("empty");
+  } else if (lastMessage) {
+    const text = String(lastMessage.content ?? "").replace(/\s+/g, " ").trim();
+
+    preview.textContent =
+      (lastMessage.sender_id === currentUser.id ? "Anda: " : "") + text;
+  } else {
+    preview.textContent = "Belum ada pesan";
+    preview.classList.add("empty");
+  }
+
+  bottom.append(preview);
 
   if (prefs?.pinned_at) {
     const pin = document.createElement("span");
 
     pin.className = "pin-badge";
-    pin.append(svgIcon("pin", 16));
+    pin.append(svgIcon("pin", 15));
 
-    button.append(pin);
+    bottom.append(pin);
   }
+
+  meta.append(bottom);
+
+  button.append(avatar, meta);
 
   // Dipasang sebelum listener klik supaya tekan lama tidak ikut membuka chat.
   attachLongPress(button, (x, y) => {
@@ -1042,6 +1174,7 @@ async function hideMessageForMe(message) {
 
     hiddenMessageIds.add(message.id);
     removeMessageElement(message.id);
+    scheduleInboxRefresh();
 
   } catch (error) {
     console.error(error);
@@ -1071,6 +1204,7 @@ async function deleteMessageForEveryone(message) {
     }
 
     removeMessageElement(message.id);
+    scheduleInboxRefresh();
 
   } catch (error) {
     console.error(error);
