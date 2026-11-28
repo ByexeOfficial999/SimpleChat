@@ -3,11 +3,14 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <meta name="theme-color" content="#101a20">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#f0f2f5" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#101a20" media="(prefers-color-scheme: dark)">
   <title>Web Chat</title>
   <link rel="stylesheet" href="style.css">
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="app.js" defer></script>
+  <script src="particles.js" defer></script>
 </head>
 <body>
   <main id="app" class="app-shell">
@@ -17,6 +20,7 @@
     </section>
 
     <section id="setup-screen" class="center-screen hidden">
+      <canvas id="particle-canvas" class="particle-canvas" aria-hidden="true"></canvas>
       <form id="username-form" class="setup-card">
         <div class="brand-mark">W</div>
         <h1>Selamat datang</h1>
@@ -24,7 +28,7 @@
         <label for="username-input">Username</label>
         <input id="username-input" type="text" minlength="3" maxlength="20"
                pattern="[A-Za-z0-9_]{3,20}" autocomplete="username"
-               placeholder="contoh: arbi_16" required>
+               placeholder="contoh: Joko Sawit" required>
         <small>3–20 karakter. Gunakan huruf, angka, atau garis bawah (_).</small>
         <button type="submit" class="primary-button">Buat Username</button>
         <p id="setup-error" class="error-message" role="alert"></p>
