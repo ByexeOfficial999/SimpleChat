@@ -55,8 +55,12 @@ input:focus, textarea:focus { border-color: var(--green); }
 .conversation-item { display: flex; align-items: center; gap: 11px; }
 .avatar { width: 40px; height: 40px; flex: 0 0 40px; border-radius: 50%; display: grid;
   place-items: center; background: #24463e; color: #a8f0d3; font-weight: 750; }
-.conversation-meta { min-width: 0; }
-.conversation-name { font-weight: 650; overflow: hidden; text-overflow: ellipsis; }
+.conversation-meta { min-width: 0; flex: 1; }
+.conversation-name { display: block; font-weight: 650; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.conversation-sub { display: block; font-size: 12px; color: var(--muted); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.pin-badge { margin-left: auto; font-size: 13px; flex: 0 0 auto; }
+.conversation-item { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+.conversation-item.blocked .conversation-name { color: var(--danger); }
 .empty-hint { padding: 10px; font-size: 13px; }
 .chat-panel { min-width: 0; display: flex; flex-direction: column; background:
   radial-gradient(ellipse at center, #14252b 0%, #0d191f 75%); }
@@ -93,6 +97,31 @@ input:focus, textarea:focus { border-color: var(--green); }
   text-align: left; padding: 11px 12px; border-radius: 8px; }
 .message-menu button:hover { background: var(--panel-2); }
 .message-menu button.danger { color: var(--danger); }
+/* Banner & blur untuk pihak yang diblokir */
+.block-banner { padding: 12px 18px; background: #3a1f24; border-bottom: 1px solid #5a2a31;
+  color: #ffc2c2; font-size: 13px; line-height: 1.5; }
+.block-banner strong { display: block; color: #ff8f8f; font-size: 14px; }
+.messages.blurred { filter: blur(7px); pointer-events: none; user-select: none; }
+.message-form textarea:disabled { opacity: .6; }
+
+/* Popup / modal */
+.modal-overlay { position: fixed; inset: 0; z-index: 100; background: rgba(0,0,0,.62);
+  display: grid; place-items: center; padding: 20px; }
+.modal { width: min(100%, 360px); max-height: 90vh; overflow-y: auto; background: var(--panel);
+  border: 1px solid var(--line); border-radius: 16px; padding: 20px;
+  display: flex; flex-direction: column; gap: 12px; }
+.modal h3 { margin: 0; font-size: 17px; }
+.modal p { margin: 0; color: var(--muted); font-size: 14px; }
+.modal-info { display: grid; gap: 8px; font-size: 14px; }
+.modal-info div { display: flex; justify-content: space-between; gap: 12px; }
+.modal-info span:first-child { color: var(--muted); }
+.modal-info span:last-child { text-align: right; }
+.modal-options { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.modal-actions { display: flex; flex-direction: column; gap: 8px; margin-top: 4px; }
+.modal-actions button, .modal-option { border: 0; border-radius: 10px; padding: 12px;
+  background: var(--panel-2); color: var(--text); font-weight: 650; }
+.modal-actions button.primary { background: var(--green); color: #fff; }
+.modal-actions button.danger, .modal-option.danger { color: var(--danger); }
 @media (max-width: 700px) {
   .chat-layout { display: block; height: 100dvh; min-height: 0; }
   .sidebar { height: 100%; border-right: 0; }
