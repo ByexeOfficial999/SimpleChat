@@ -25,6 +25,26 @@ let inboxRefreshTimer = null;
 // Pesan yang disembunyikan "untuk saya" pada percakapan aktif.
 let hiddenMessageIds = new Set();
 
+// Profil lawan chat pada percakapan yang sedang dibuka.
+let activeProfile = null;
+// Alias & pin milik saya: targetId -> { alias, pinned_at }
+let chatPrefs = new Map();
+// Blokir yang saya lakukan: targetId -> data blokir
+let blocksByMe = new Map();
+// Blokir yang menimpa saya: blockerId -> data blokir
+let blocksOnMe = new Map();
+let blockExpiryTimer = null;
+
+const BLOCK_DURATIONS = [
+  { label: "30 Detik", seconds: 30 },
+  { label: "1 Menit", seconds: 60 },
+  { label: "5 Menit", seconds: 300 },
+  { label: "10 Menit", seconds: 600 },
+  { label: "30 Menit", seconds: 1800 },
+  { label: "1 Jam", seconds: 3600 },
+  { label: "Permanen", seconds: null }
+];
+
 function scheduleInboxRefresh() {
   clearTimeout(inboxRefreshTimer);
 
@@ -234,6 +254,18 @@ async function subscribeToInbox() {
         scheduleInboxRefresh();
       }
     )
+    .on(
+      "postgres_changes",
+      {
+        event: "INSERT",
+        schema: "public",
+        table: "chat_events",
+        filter: `recipient_id=eq.${currentUser.id}`
+      },
+      (payload) => {
+        handleChatEvent(payload.new);
+      }
+    )
     .subscribe((status) => {
       if (status === "CHANNEL_ERROR") {
         toast("Realtime inbox gagal terhubung.");
@@ -356,6 +388,9 @@ async function loadConversations() {
 
   const list = $("conversation-list");
 
+  // Alias, pin, dan status blokir.
+  await loadSocialState();
+
   const { data: memberships, error } = await db
     .from("conversation_members")
     .select("conversation_id")
@@ -367,16 +402,8 @@ async function loadConversations() {
     return;
   }
 
-  list.replaceChildren();
-
   if (!memberships.length) {
-    const empty = document.createElement("p");
-
-    empty.className = "muted empty-hint";
-    empty.textContent =
-      "Belum ada percakapan. Cari username untuk memulai.";
-
-    list.append(empty);
+    renderEmptyConversations(list);
     return;
   }
 
@@ -444,10 +471,7 @@ async function loadConversations() {
       const profile = profileMap.get(member.user_id);
 
       if (profile) {
-        conversationMap.set(
-          member.conversation_id,
-          profile
-        );
+        conversationMap.set(member.conversation_id, profile);
       }
     }
   });
@@ -461,50 +485,89 @@ async function loadConversations() {
     }
   });
 
+  const entries = ids
+    .map(id => ({ id, profile: conversationMap.get(id) }))
+    .filter(entry => entry.profile);
+
+  // Chat yang dipin selalu di atas (urut berdasarkan waktu pin).
+  entries.sort((a, b) => {
+    const pinA = chatPrefs.get(a.profile.id)?.pinned_at;
+    const pinB = chatPrefs.get(b.profile.id)?.pinned_at;
+
+    if (pinA && pinB) return new Date(pinA) - new Date(pinB);
+    if (pinA) return -1;
+    if (pinB) return 1;
+    return 0;
+  });
+
   list.replaceChildren();
 
-  let rendered = 0;
-
-  for (const id of ids) {
-    const profile = conversationMap.get(id);
-
-    if (!profile) continue;
-
-    rendered++;
-
-    const button = document.createElement("button");
-
-    button.className =
-      "conversation-item" +
-      (id === activeConversationId ? " selected" : "");
-
-    const avatar = document.createElement("span");
-
-    avatar.className = "avatar";
-    avatar.textContent =
-      profile.username.slice(0, 1).toUpperCase();
-
-    const meta = document.createElement("span");
-    meta.className = "conversation-meta";
-
-    const name = document.createElement("span");
-
-    name.className = "conversation-name";
-    name.textContent = "@" + profile.username;
-
-    meta.append(name);
-    button.append(avatar, meta);
-
-    button.addEventListener("click", () => {
-      openConversation(id, profile);
-    });
-
-    list.append(button);
-  }
-
-  if (!rendered) {
+  if (!entries.length) {
     renderEmptyConversations(list);
+    return;
   }
+
+  entries.forEach(({ id, profile }) => {
+    list.append(buildConversationItem(id, profile));
+  });
+}
+
+function buildConversationItem(id, profile) {
+  const prefs = chatPrefs.get(profile.id);
+  const blockedByMe = isBlockActive(blocksByMe.get(profile.id));
+
+  const button = document.createElement("button");
+
+  button.className =
+    "conversation-item" +
+    (id === activeConversationId ? " selected" : "") +
+    (blockedByMe ? " blocked" : "");
+
+  const avatar = document.createElement("span");
+
+  avatar.className = "avatar";
+  avatar.textContent = profile.username.slice(0, 1).toUpperCase();
+
+  const meta = document.createElement("span");
+  meta.className = "conversation-meta";
+
+  const name = document.createElement("span");
+  name.className = "conversation-name";
+  name.textContent =
+    displayName(profile) + (blockedByMe ? " - Blokir 🚫" : "");
+
+  meta.append(name);
+
+  if (prefs?.alias) {
+    const sub = document.createElement("span");
+
+    sub.className = "conversation-sub";
+    sub.textContent = "@" + profile.username;
+
+    meta.append(sub);
+  }
+
+  button.append(avatar, meta);
+
+  if (prefs?.pinned_at) {
+    const pin = document.createElement("span");
+
+    pin.className = "pin-badge";
+    pin.textContent = "📌";
+
+    button.append(pin);
+  }
+
+  // Dipasang sebelum listener klik supaya tekan lama tidak ikut membuka chat.
+  attachLongPress(button, (x, y) => {
+    openChatMenu(x, y, id, profile);
+  });
+
+  button.addEventListener("click", () => {
+    openConversation(id, profile);
+  });
+
+  return button;
 }
 
 function renderEmptyConversations(list) {
@@ -525,10 +588,16 @@ function renderEmptyConversations(list) {
 // ==========================================
 
 async function openConversation(conversationId, profile) {
-  activeConversationId = conversationId;
+  // Akun yang saya blokir tidak membuka chat, tapi menampilkan popup info.
+  if (isBlockActive(blocksByMe.get(profile.id))) {
+    showBlockInfoModal(conversationId, profile);
+    return;
+  }
 
-  $("active-username").textContent =
-    "@" + profile.username;
+  activeConversationId = conversationId;
+  activeProfile = profile;
+
+  $("active-username").textContent = displayName(profile);
 
   $("chat-placeholder").classList.add("hidden");
   $("active-chat").classList.remove("hidden");
@@ -541,6 +610,7 @@ async function openConversation(conversationId, profile) {
   }
 
   await loadMessages();
+  applyChatBlockState();
 
   activeChannel = db
     .channel("messages-" + conversationId)
@@ -580,6 +650,7 @@ async function openConversation(conversationId, profile) {
     });
 
   await loadConversations();
+  applyChatBlockState();
 }
 
 
@@ -673,6 +744,7 @@ function appendMessage(message) {
   bubble.addEventListener("click", (event) => {
     // Jangan ganggu user yang sedang menyeleksi teks.
     if (String(window.getSelection()).length > 0) return;
+    if ($("messages").classList.contains("blurred")) return;
 
     event.stopPropagation();
     openMessageMenu(event, message);
@@ -695,6 +767,15 @@ $("message-form").addEventListener("submit", async (event) => {
   const content = input.value.trim();
 
   if (!content || !activeConversationId) return;
+
+  if (
+    activeProfile &&
+    (isBlockActive(blocksOnMe.get(activeProfile.id)) ||
+     isBlockActive(blocksByMe.get(activeProfile.id)))
+  ) {
+    toast("Obrolan sedang diblokir.");
+    return;
+  }
 
   if (!currentUser?.id) {
     toast("Sesi pengguna tidak ditemukan.");
@@ -773,7 +854,7 @@ messageInput.addEventListener("keydown", (event) => {
 
 
 // ==========================================
-// MESSAGE MENU (SALIN / HAPUS)
+// MENU (PESAN & LIST CHAT)
 // ==========================================
 
 const messageMenu = document.createElement("div");
@@ -781,12 +862,23 @@ const messageMenu = document.createElement("div");
 messageMenu.className = "message-menu hidden";
 document.body.append(messageMenu);
 
-function closeMessageMenu() {
-  messageMenu.classList.add("hidden");
-  messageMenu.replaceChildren();
+const chatMenu = document.createElement("div");
+
+chatMenu.className = "message-menu hidden";
+document.body.append(chatMenu);
+
+function closeAllMenus() {
+  [messageMenu, chatMenu].forEach((menu) => {
+    menu.classList.add("hidden");
+    menu.replaceChildren();
+  });
 }
 
-function addMenuItem(label, handler, danger = false) {
+function closeMessageMenu() {
+  closeAllMenus();
+}
+
+function addMenuItem(menu, label, handler, danger = false) {
   const button = document.createElement("button");
 
   button.type = "button";
@@ -795,58 +887,76 @@ function addMenuItem(label, handler, danger = false) {
   if (danger) button.classList.add("danger");
 
   button.addEventListener("click", async () => {
-    closeMessageMenu();
+    closeAllMenus();
     await handler();
   });
 
-  messageMenu.append(button);
+  menu.append(button);
+}
+
+function positionMenu(menu, x, y) {
+  menu.classList.remove("hidden");
+
+  // Posisikan di dekat klik, tapi tetap di dalam layar.
+  const rect = menu.getBoundingClientRect();
+  const margin = 8;
+
+  const left = Math.min(
+    Math.max(margin, x),
+    window.innerWidth - rect.width - margin
+  );
+
+  const top = Math.min(
+    Math.max(margin, y),
+    window.innerHeight - rect.height - margin
+  );
+
+  menu.style.left = left + "px";
+  menu.style.top = top + "px";
 }
 
 function openMessageMenu(event, message) {
-  messageMenu.replaceChildren();
+  closeAllMenus();
 
-  addMenuItem("Salin", () => copyMessage(message));
+  addMenuItem(messageMenu, "Salin", () => copyMessage(message));
 
-  addMenuItem("Hapus untuk saya", () => hideMessageForMe(message));
+  addMenuItem(
+    messageMenu,
+    "Hapus untuk saya",
+    () => hideMessageForMe(message)
+  );
 
   if (message.sender_id === currentUser.id) {
     addMenuItem(
+      messageMenu,
       "Hapus untuk semua orang",
       () => deleteMessageForEveryone(message),
       true
     );
   }
 
-  messageMenu.classList.remove("hidden");
-
-  // Posisikan di dekat klik, tapi tetap di dalam layar.
-  const rect = messageMenu.getBoundingClientRect();
-  const margin = 8;
-
-  const left = Math.min(
-    Math.max(margin, event.clientX),
-    window.innerWidth - rect.width - margin
-  );
-
-  const top = Math.min(
-    Math.max(margin, event.clientY),
-    window.innerHeight - rect.height - margin
-  );
-
-  messageMenu.style.left = left + "px";
-  messageMenu.style.top = top + "px";
+  positionMenu(messageMenu, event.clientX, event.clientY);
 }
 
 document.addEventListener("click", (event) => {
-  if (!messageMenu.contains(event.target)) closeMessageMenu();
+  if (
+    !messageMenu.contains(event.target) &&
+    !chatMenu.contains(event.target)
+  ) {
+    closeAllMenus();
+  }
 });
 
 document.addEventListener("keydown", (event) => {
-  if (event.key === "Escape") closeMessageMenu();
+  if (event.key === "Escape") {
+    closeAllMenus();
+    closeModal();
+  }
 });
 
-$("messages").addEventListener("scroll", closeMessageMenu);
-window.addEventListener("resize", closeMessageMenu);
+$("messages").addEventListener("scroll", closeAllMenus);
+$("conversation-list").addEventListener("scroll", closeAllMenus);
+window.addEventListener("resize", closeAllMenus);
 
 function removeMessageElement(messageId) {
   if (!messageId) return;
@@ -935,6 +1045,714 @@ async function deleteMessageForEveryone(message) {
 
 
 // ==========================================
+// MODAL / POPUP
+// ==========================================
+
+function closeModal() {
+  document.querySelector(".modal-overlay")?.remove();
+}
+
+function openModal({ title, text, content, actions = [] }) {
+  closeModal();
+
+  const overlay = document.createElement("div");
+
+  overlay.className = "modal-overlay";
+
+  overlay.addEventListener("click", (event) => {
+    if (event.target === overlay) closeModal();
+  });
+
+  const box = document.createElement("div");
+
+  box.className = "modal";
+
+  const heading = document.createElement("h3");
+
+  heading.textContent = title;
+  box.append(heading);
+
+  if (text) {
+    const paragraph = document.createElement("p");
+
+    paragraph.textContent = text;
+    box.append(paragraph);
+  }
+
+  if (content) box.append(content);
+
+  const actionBox = document.createElement("div");
+
+  actionBox.className = "modal-actions";
+
+  actions.forEach((action) => {
+    const button = document.createElement("button");
+
+    button.type = "button";
+    button.textContent = action.label;
+
+    if (action.kind) button.classList.add(action.kind);
+
+    button.addEventListener("click", async () => {
+      closeModal();
+
+      if (action.onClick) await action.onClick();
+    });
+
+    actionBox.append(button);
+  });
+
+  box.append(actionBox);
+  overlay.append(box);
+  document.body.append(overlay);
+
+  return overlay;
+}
+
+
+// ==========================================
+// HELPER: NAMA, BLOKIR, WAKTU
+// ==========================================
+
+function displayName(profile) {
+  const alias = chatPrefs.get(profile.id)?.alias;
+
+  return alias ? alias : "@" + profile.username;
+}
+
+function isBlockActive(block) {
+  if (!block) return false;
+
+  return !block.expires_at || new Date(block.expires_at) > new Date();
+}
+
+function formatDateTime(value) {
+  return new Date(value).toLocaleString("id-ID", {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit"
+  });
+}
+
+function durationLabel(block) {
+  if (block.duration_seconds == null) return "Permanen";
+
+  const found = BLOCK_DURATIONS.find(
+    (item) => item.seconds === block.duration_seconds
+  );
+
+  return found ? found.label : block.duration_seconds + " Detik";
+}
+
+function addInfoRow(container, label, value) {
+  const row = document.createElement("div");
+
+  const left = document.createElement("span");
+  left.textContent = label;
+
+  const right = document.createElement("span");
+  right.textContent = value;
+
+  row.append(left, right);
+  container.append(row);
+}
+
+
+// ==========================================
+// ALIAS, PIN & STATUS BLOKIR (DARI DATABASE)
+// ==========================================
+
+async function loadSocialState() {
+  const [prefsResult, blocksResult] = await Promise.all([
+    db
+      .from("chat_prefs")
+      .select("target_id, alias, pinned_at")
+      .eq("user_id", currentUser.id),
+    db
+      .from("user_blocks")
+      .select(
+        "blocker_id, blocked_id, started_at, duration_seconds, expires_at"
+      )
+  ]);
+
+  if (prefsResult.error) {
+    console.warn("chat_prefs belum siap:", prefsResult.error);
+  } else {
+    chatPrefs = new Map(
+      prefsResult.data.map((row) => [row.target_id, row])
+    );
+  }
+
+  if (blocksResult.error) {
+    console.warn("user_blocks belum siap:", blocksResult.error);
+  } else {
+    blocksByMe = new Map();
+    blocksOnMe = new Map();
+
+    blocksResult.data.forEach((block) => {
+      if (block.blocker_id === currentUser.id) {
+        blocksByMe.set(block.blocked_id, block);
+      } else if (block.blocked_id === currentUser.id) {
+        blocksOnMe.set(block.blocker_id, block);
+      }
+    });
+  }
+
+  scheduleBlockExpiryRefresh();
+}
+
+// Saat blokir sementara berakhir, tampilan diperbarui otomatis.
+function scheduleBlockExpiryRefresh() {
+  clearTimeout(blockExpiryTimer);
+
+  const now = Date.now();
+
+  const times = [...blocksByMe.values(), ...blocksOnMe.values()]
+    .filter((block) => block.expires_at)
+    .map((block) => new Date(block.expires_at).getTime())
+    .filter((time) => time > now);
+
+  if (!times.length) return;
+
+  const delay = Math.min(Math.min(...times) - now + 500, 2147483000);
+
+  blockExpiryTimer = setTimeout(async () => {
+    await loadConversations();
+    applyChatBlockState();
+  }, delay);
+}
+
+
+// ==========================================
+// TAMPILAN CHAT SAAT DIBLOKIR
+// ==========================================
+
+function applyChatBlockState() {
+  const banner = $("block-banner");
+  const box = $("messages");
+  const input = $("message-input");
+  const sendButton = $("message-form").querySelector(".send-button");
+
+  const reset = () => {
+    banner.classList.add("hidden");
+    banner.replaceChildren();
+    box.classList.remove("blurred");
+    input.disabled = false;
+    sendButton.disabled = false;
+    input.placeholder = "Tulis pesan...";
+  };
+
+  if (!activeConversationId || !activeProfile) {
+    reset();
+    return;
+  }
+
+  // Saya yang memblokir: chat tidak bisa dibuka.
+  if (isBlockActive(blocksByMe.get(activeProfile.id))) {
+    closeActiveChat();
+    return;
+  }
+
+  const block = blocksOnMe.get(activeProfile.id);
+
+  if (!isBlockActive(block)) {
+    reset();
+    return;
+  }
+
+  // Saya yang diblokir: tampilkan info, isi chat diburamkan.
+  banner.replaceChildren();
+
+  const title = document.createElement("strong");
+
+  title.textContent =
+    "🚫 Anda diblokir oleh " + displayName(activeProfile);
+
+  const line = document.createElement("div");
+
+  line.textContent =
+    "Dimulai: " + formatDateTime(block.started_at) +
+    " · Durasi: " + durationLabel(block);
+
+  banner.append(title, line);
+
+  if (block.expires_at) {
+    const end = document.createElement("div");
+
+    end.textContent = "Berakhir: " + formatDateTime(block.expires_at);
+    banner.append(end);
+  }
+
+  banner.classList.remove("hidden");
+  box.classList.add("blurred");
+
+  input.disabled = true;
+  sendButton.disabled = true;
+  input.placeholder = "Obrolan sedang diblokir";
+
+  closeAllMenus();
+}
+
+async function closeActiveChat() {
+  if (activeChannel) {
+    await db.removeChannel(activeChannel);
+    activeChannel = null;
+  }
+
+  activeConversationId = null;
+  activeProfile = null;
+  hiddenMessageIds = new Set();
+
+  $("messages").replaceChildren();
+  $("active-chat").classList.add("hidden");
+  $("chat-placeholder").classList.remove("hidden");
+  $("chat-screen").classList.remove("mobile-chat");
+
+  applyChatBlockState();
+}
+
+
+// ==========================================
+// EVENT REALTIME DARI LAWAN CHAT
+// ==========================================
+
+async function handleChatEvent(event) {
+  try {
+    if (
+      event.kind === "deleted" &&
+      event.conversation_id === activeConversationId
+    ) {
+      await closeActiveChat();
+      toast("Obrolan dihapus oleh lawan chat.");
+    }
+
+    await loadConversations();
+
+    if (
+      event.kind === "cleared" &&
+      event.conversation_id === activeConversationId
+    ) {
+      await loadMessages();
+    }
+
+    applyChatBlockState();
+
+  } catch (error) {
+    console.error("Chat event error:", error);
+  }
+}
+
+
+// ==========================================
+// TEKAN LAMA PADA LIST CHAT
+// ==========================================
+
+function attachLongPress(element, handler) {
+  let timer = null;
+  let startX = 0;
+  let startY = 0;
+  let fired = false;
+  let lastTouchAt = 0;
+
+  element.addEventListener(
+    "touchstart",
+    (event) => {
+      const touch = event.touches[0];
+
+      startX = touch.clientX;
+      startY = touch.clientY;
+      fired = false;
+      lastTouchAt = Date.now();
+
+      clearTimeout(timer);
+
+      timer = setTimeout(() => {
+        fired = true;
+        handler(startX, startY);
+      }, 550);
+    },
+    { passive: true }
+  );
+
+  element.addEventListener(
+    "touchmove",
+    (event) => {
+      const touch = event.touches[0];
+
+      if (
+        Math.abs(touch.clientX - startX) > 10 ||
+        Math.abs(touch.clientY - startY) > 10
+      ) {
+        clearTimeout(timer);
+      }
+    },
+    { passive: true }
+  );
+
+  ["touchend", "touchcancel"].forEach((name) => {
+    element.addEventListener(name, () => clearTimeout(timer));
+  });
+
+  // Mouse: klik kanan. Android juga memicu contextmenu saat tekan lama.
+  element.addEventListener("mousedown", () => {
+    if (Date.now() - lastTouchAt > 1000) fired = false;
+  });
+
+  element.addEventListener("contextmenu", (event) => {
+    event.preventDefault();
+
+    if (!fired) {
+      fired = true;
+      handler(event.clientX, event.clientY);
+    }
+  });
+
+  // Tekan lama tidak boleh ikut dianggap klik biasa.
+  element.addEventListener(
+    "click",
+    (event) => {
+      if (fired) {
+        fired = false;
+        event.preventDefault();
+        event.stopImmediatePropagation();
+      }
+    },
+    true
+  );
+}
+
+function openChatMenu(x, y, conversationId, profile) {
+  closeAllMenus();
+
+  const blocked = isBlockActive(blocksByMe.get(profile.id));
+  const pinned = Boolean(chatPrefs.get(profile.id)?.pinned_at);
+
+  addMenuItem(
+    chatMenu,
+    "Hapus Obrolan",
+    () => confirmDeleteConversation(conversationId, profile),
+    true
+  );
+
+  addMenuItem(
+    chatMenu,
+    "Bersihkan Obrolan",
+    () => confirmClearConversation(conversationId, profile),
+    true
+  );
+
+  if (blocked) {
+    addMenuItem(chatMenu, "Buka Blokir", () => unblockUser(profile));
+  } else {
+    addMenuItem(chatMenu, "Blokir", () => openBlockDurationModal(profile));
+  }
+
+  addMenuItem(chatMenu, "Alias Nama", () => openAliasModal(profile));
+
+  addMenuItem(
+    chatMenu,
+    pinned ? "Lepas Pin" : "Pin",
+    () => setPin(profile, !pinned)
+  );
+
+  positionMenu(chatMenu, x, y);
+}
+
+
+// ==========================================
+// HAPUS & BERSIHKAN OBROLAN
+// ==========================================
+
+function confirmDeleteConversation(conversationId, profile) {
+  openModal({
+    title: "Hapus Obrolan",
+    text:
+      "Obrolan dengan " + displayName(profile) +
+      " akan hilang dari list chat KEDUA pihak, beserta seluruh pesannya. " +
+      "Tindakan ini tidak bisa dibatalkan.",
+    actions: [
+      {
+        label: "Hapus",
+        kind: "danger",
+        onClick: () => deleteConversation(conversationId)
+      },
+      { label: "Batal", kind: "ghost" }
+    ]
+  });
+}
+
+async function deleteConversation(conversationId) {
+  try {
+    const { error } = await db.rpc("delete_conversation", {
+      conv: conversationId
+    });
+
+    if (error) throw error;
+
+    if (activeConversationId === conversationId) {
+      await closeActiveChat();
+    }
+
+    await loadConversations();
+
+    toast("Obrolan dihapus.");
+
+  } catch (error) {
+    console.error(error);
+    toast("Gagal menghapus obrolan: " + readableError(error));
+  }
+}
+
+function confirmClearConversation(conversationId, profile) {
+  openModal({
+    title: "Bersihkan Obrolan",
+    text:
+      "Seluruh isi percakapan dengan " + displayName(profile) +
+      " akan dihapus untuk KEDUA pihak. Tindakan ini tidak bisa dibatalkan.",
+    actions: [
+      {
+        label: "Bersihkan",
+        kind: "danger",
+        onClick: () => clearConversation(conversationId)
+      },
+      { label: "Batal", kind: "ghost" }
+    ]
+  });
+}
+
+async function clearConversation(conversationId) {
+  try {
+    const { error } = await db.rpc("clear_conversation", {
+      conv: conversationId
+    });
+
+    if (error) throw error;
+
+    if (activeConversationId === conversationId) {
+      await loadMessages();
+    }
+
+    toast("Obrolan dibersihkan.");
+
+  } catch (error) {
+    console.error(error);
+    toast("Gagal membersihkan obrolan: " + readableError(error));
+  }
+}
+
+
+// ==========================================
+// BLOKIR
+// ==========================================
+
+function openBlockDurationModal(profile) {
+  const grid = document.createElement("div");
+
+  grid.className = "modal-options";
+
+  BLOCK_DURATIONS.forEach((item) => {
+    const button = document.createElement("button");
+
+    button.type = "button";
+    button.className = "modal-option";
+    button.textContent = item.label;
+
+    button.addEventListener("click", () => {
+      closeModal();
+      blockUser(profile, item.seconds);
+    });
+
+    grid.append(button);
+  });
+
+  openModal({
+    title: "Blokir " + displayName(profile),
+    text:
+      "Pilih durasi blokir. Selama diblokir, kedua pihak tidak bisa " +
+      "saling mengirim pesan.",
+    content: grid,
+    actions: [{ label: "Batal", kind: "ghost" }]
+  });
+}
+
+async function blockUser(profile, seconds) {
+  try {
+    const { error } = await db.rpc("block_user", {
+      target: profile.id,
+      seconds
+    });
+
+    if (error) throw error;
+
+    if (activeProfile?.id === profile.id) {
+      await closeActiveChat();
+    }
+
+    await loadConversations();
+
+    toast(displayName(profile) + " diblokir.");
+
+  } catch (error) {
+    console.error(error);
+    toast("Gagal memblokir: " + readableError(error));
+  }
+}
+
+async function unblockUser(profile) {
+  try {
+    const { error } = await db.rpc("unblock_user", {
+      target: profile.id
+    });
+
+    if (error) throw error;
+
+    await loadConversations();
+
+    toast("Blokir " + displayName(profile) + " dibuka.");
+
+  } catch (error) {
+    console.error(error);
+    toast("Gagal membuka blokir: " + readableError(error));
+  }
+}
+
+function showBlockInfoModal(conversationId, profile) {
+  const block = blocksByMe.get(profile.id);
+
+  const info = document.createElement("div");
+
+  info.className = "modal-info";
+
+  addInfoRow(info, "Dimulai", formatDateTime(block.started_at));
+  addInfoRow(info, "Durasi", durationLabel(block));
+
+  if (block.expires_at) {
+    addInfoRow(info, "Berakhir", formatDateTime(block.expires_at));
+  }
+
+  openModal({
+    title: displayName(profile) + " - Blokir",
+    content: info,
+    actions: [
+      {
+        label: "Buka Blokir",
+        kind: "primary",
+        onClick: () => unblockUser(profile)
+      },
+      {
+        label: "Hapus Obrolan",
+        kind: "danger",
+        onClick: () => confirmDeleteConversation(conversationId, profile)
+      },
+      { label: "Kembali", kind: "ghost" }
+    ]
+  });
+}
+
+
+// ==========================================
+// ALIAS NAMA
+// ==========================================
+
+function openAliasModal(profile) {
+  const currentAlias = chatPrefs.get(profile.id)?.alias || "";
+
+  const input = document.createElement("input");
+
+  input.type = "text";
+  input.maxLength = 30;
+  input.placeholder = "Alias untuk @" + profile.username;
+  input.value = currentAlias;
+
+  input.addEventListener("keydown", (event) => {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      closeModal();
+      saveAlias(profile, input.value);
+    }
+  });
+
+  const actions = [
+    {
+      label: "Simpan",
+      kind: "primary",
+      onClick: () => saveAlias(profile, input.value)
+    }
+  ];
+
+  if (currentAlias) {
+    actions.push({
+      label: "Hapus Alias",
+      kind: "danger",
+      onClick: () => saveAlias(profile, "")
+    });
+  }
+
+  actions.push({ label: "Batal", kind: "ghost" });
+
+  openModal({
+    title: "Alias Nama",
+    text:
+      "Nama ini hanya terlihat oleh Anda. Username asli: @" +
+      profile.username,
+    content: input,
+    actions
+  });
+
+  setTimeout(() => input.focus(), 0);
+}
+
+async function saveAlias(profile, value) {
+  try {
+    const { error } = await db.rpc("set_chat_alias", {
+      target: profile.id,
+      new_alias: value
+    });
+
+    if (error) throw error;
+
+    await loadConversations();
+
+    if (activeProfile?.id === profile.id) {
+      $("active-username").textContent = displayName(profile);
+    }
+
+    toast(value.trim() ? "Alias disimpan." : "Alias dihapus.");
+
+  } catch (error) {
+    console.error(error);
+    toast("Gagal menyimpan alias: " + readableError(error));
+  }
+}
+
+
+// ==========================================
+// PIN (MAKSIMAL 5)
+// ==========================================
+
+async function setPin(profile, pin) {
+  try {
+    const { error } = await db.rpc("set_chat_pin", {
+      target: profile.id,
+      pin
+    });
+
+    if (error) throw error;
+
+    await loadConversations();
+
+    toast(pin ? "Chat dipin." : "Pin dilepas.");
+
+  } catch (error) {
+    console.error(error);
+    toast(readableError(error));
+  }
+}
+
+
+// ==========================================
 // MOBILE BACK BUTTON
 // ==========================================
 
@@ -963,6 +1781,7 @@ $("logout-button").addEventListener("click", async () => {
   }
 
   clearTimeout(inboxRefreshTimer);
+  clearTimeout(blockExpiryTimer);
 
   await db.auth.signOut();
 
