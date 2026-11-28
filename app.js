@@ -11,6 +11,25 @@ const $ = (id) => document.getElementById(id);
 // dan atribut maxlength di index.html.
 const MAX_MESSAGE_LENGTH = 20000;
 
+// Ikon SVG (konstanta statis, bukan input pengguna).
+const ICONS = {
+  pin: '<path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/>',
+  ban: '<circle cx="12" cy="12" r="10"/><path d="m4.9 4.9 14.2 14.2"/>'
+};
+
+function svgIcon(name, size = 16) {
+  const span = document.createElement("span");
+
+  span.className = "icon";
+  span.innerHTML =
+    '<svg viewBox="0 0 24 24" width="' + size + '" height="' + size +
+    '" fill="none" stroke="currentColor" stroke-width="2" ' +
+    'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+    ICONS[name] + "</svg>";
+
+  return span;
+}
+
 const screens = {
   loading: $("loading-screen"),
   setup: $("setup-screen"),
@@ -537,8 +556,11 @@ function buildConversationItem(id, profile) {
 
   const name = document.createElement("span");
   name.className = "conversation-name";
-  name.textContent =
-    displayName(profile) + (blockedByMe ? " - Blokir 🚫" : "");
+  name.textContent = displayName(profile);
+
+  if (blockedByMe) {
+    name.append(" - Blokir ", svgIcon("ban", 15));
+  }
 
   meta.append(name);
 
@@ -557,7 +579,7 @@ function buildConversationItem(id, profile) {
     const pin = document.createElement("span");
 
     pin.className = "pin-badge";
-    pin.textContent = "📌";
+    pin.append(svgIcon("pin", 16));
 
     button.append(pin);
   }
@@ -1107,7 +1129,8 @@ function openModal({ title, text, content, actions = [] }) {
     if (action.kind) button.classList.add(action.kind);
 
     button.addEventListener("click", async () => {
-      closeModal();
+      // keepOpen: popup tetap terbuka (mis. untuk menampilkan error).
+      if (!action.keepOpen) closeModal();
 
       if (action.onClick) await action.onClick();
     });
@@ -1280,8 +1303,10 @@ function applyChatBlockState() {
 
   const title = document.createElement("strong");
 
-  title.textContent =
-    "🚫 Anda diblokir oleh " + displayName(activeProfile);
+  title.append(
+    svgIcon("ban", 16),
+    " Anda diblokir oleh " + displayName(activeProfile)
+  );
 
   const line = document.createElement("div");
 
@@ -1763,6 +1788,105 @@ async function setPin(profile, pin) {
     toast(readableError(error));
   }
 }
+
+
+// ==========================================
+// GANTI USERNAME
+// ==========================================
+
+function openUsernameModal() {
+  const input = document.createElement("input");
+
+  input.type = "text";
+  input.maxLength = 20;
+  input.value = currentProfile.username;
+  input.autocomplete = "off";
+  input.autocapitalize = "none";
+  input.spellcheck = false;
+
+  const error = document.createElement("p");
+
+  error.className = "error-message";
+
+  const wrapper = document.createElement("div");
+
+  wrapper.style.display = "grid";
+  wrapper.style.gap = "6px";
+  wrapper.append(input, error);
+
+  let saving = false;
+
+  const save = async () => {
+    if (saving) return;
+
+    const username = input.value.trim();
+
+    error.textContent = "";
+
+    if (!/^[A-Za-z0-9_]{3,20}$/.test(username)) {
+      error.textContent =
+        "Username harus 3–20 karakter: huruf, angka, atau garis bawah (_).";
+      return;
+    }
+
+    if (username === currentProfile.username) {
+      closeModal();
+      return;
+    }
+
+    saving = true;
+
+    try {
+      const { data, error: updateError } = await db
+        .from("profiles")
+        .update({ username })
+        .eq("id", currentUser.id)
+        .select("id, username")
+        .single();
+
+      if (updateError) throw updateError;
+
+      currentProfile = data;
+      $("my-username").textContent = "@" + data.username;
+
+      closeModal();
+      toast("Username diganti menjadi @" + data.username + ".");
+
+    } catch (err) {
+      console.error(err);
+      error.textContent = readableError(err);
+
+    } finally {
+      saving = false;
+    }
+  };
+
+  input.addEventListener("keydown", (event) => {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      save();
+    }
+  });
+
+  openModal({
+    title: "Ganti Username",
+    text:
+      "Username lama akan dilepas dan bisa dipakai orang lain. " +
+      "Lawan chat melihat username baru setelah halamannya dimuat ulang.",
+    content: wrapper,
+    actions: [
+      { label: "Simpan", kind: "primary", keepOpen: true, onClick: save },
+      { label: "Batal", kind: "ghost" }
+    ]
+  });
+
+  setTimeout(() => {
+    input.focus();
+    input.select();
+  }, 0);
+}
+
+$("edit-username-button").addEventListener("click", openUsernameModal);
 
 
 // ==========================================
