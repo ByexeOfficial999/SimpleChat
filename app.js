@@ -7,6 +7,10 @@ const db = createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY);
 
 const $ = (id) => document.getElementById(id);
 
+// Harus sama dengan batas di database (messages_content_check)
+// dan atribut maxlength di index.html.
+const MAX_MESSAGE_LENGTH = 20000;
+
 const screens = {
   loading: $("loading-screen"),
   setup: $("setup-screen"),
@@ -767,6 +771,15 @@ $("message-form").addEventListener("submit", async (event) => {
   const content = input.value.trim();
 
   if (!content || !activeConversationId) return;
+
+  // Beberapa keyboard HP bisa melewati maxlength, jadi dicek ulang di sini.
+  if (content.length > MAX_MESSAGE_LENGTH) {
+    toast(
+      "Pesan terlalu panjang (" + content.length + "/" +
+      MAX_MESSAGE_LENGTH + " karakter). Pecah jadi beberapa pesan."
+    );
+    return;
+  }
 
   if (
     activeProfile &&
