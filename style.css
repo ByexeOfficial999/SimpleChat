@@ -54,6 +54,10 @@ button { cursor: pointer; }
 .center-screen { min-height: 100vh; display: grid; place-items: center; padding: 20px;
   position: relative; overflow: hidden; }
 
+/* Layar loading dibuat menempel ke layar (tidak ikut menambah tinggi halaman) */
+#loading-screen { position: fixed; inset: 0; z-index: 5; min-height: 0; height: 100vh; height: 100dvh;
+  align-content: center; justify-items: center; background: var(--bg); }
+
 /* Halaman login / buat username */
 #setup-screen { position: fixed; inset: 0; z-index: 10; min-height: 0; height: 100vh; height: 100dvh;
   overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; place-items: normal;
