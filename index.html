@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#101a20">
+  <title>Web Chat</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <main id="app" class="app-shell">
+    <section id="loading-screen" class="center-screen">
+      <div class="spinner"></div>
+      <p>Menghubungkan ke Web Chat...</p>
+    </section>
+
+    <section id="setup-screen" class="center-screen hidden">
+      <form id="username-form" class="setup-card">
+        <div class="brand-mark">W</div>
+        <h1>Selamat datang</h1>
+        <p class="muted">Buat username untuk mulai menggunakan Web Chat.</p>
+        <label for="username-input">Username</label>
+        <input id="username-input" type="text" minlength="3" maxlength="20"
+               pattern="[A-Za-z0-9_]{3,20}" autocomplete="username"
+               placeholder="contoh: arbi_16" required>
+        <small>3–20 karakter. Gunakan huruf, angka, atau garis bawah (_).</small>
+        <button type="submit" class="primary-button">Buat Username</button>
+        <p id="setup-error" class="error-message" role="alert"></p>
+      </form>
+    </section>
+
+    <section id="chat-screen" class="chat-layout hidden">
+      <aside class="sidebar">
+        <header class="sidebar-header">
+          <div>
+            <div class="brand-title">Web Chat</div>
+            <div id="my-username" class="muted small"></div>
+          </div>
+          <button id="logout-button" class="icon-button" title="Keluar" aria-label="Keluar">↪</button>
+        </header>
+
+        <div class="search-area">
+          <label for="search-input">Cari pengguna</label>
+          <input id="search-input" type="search" placeholder="Cari username...">
+          <div id="search-results" class="search-results"></div>
+        </div>
+
+        <div class="section-heading">Percakapan</div>
+        <div id="conversation-list" class="conversation-list">
+          <p class="muted empty-hint">Belum ada percakapan.</p>
+        </div>
+      </aside>
+
+      <section class="chat-panel">
+        <div id="chat-placeholder" class="chat-placeholder">
+          <div class="placeholder-icon">✉</div>
+          <h2>Pesan pribadi</h2>
+          <p class="muted">Cari username untuk memulai percakapan.</p>
+        </div>
+
+        <div id="active-chat" class="active-chat hidden">
+          <header class="chat-header">
+            <button id="back-button" class="icon-button back-button" aria-label="Kembali">←</button>
+            <div>
+              <div id="active-username" class="chat-name"></div>
+              <div class="muted small">Percakapan pribadi</div>
+            </div>
+          </header>
+          <div id="messages" class="messages"></div>
+          <form id="message-form" class="message-form">
+            <input id="message-input" type="text" maxlength="4000"
+                   placeholder="Tulis pesan..." autocomplete="off" required>
+            <button type="submit" class="send-button" aria-label="Kirim">➤</button>
+          </form>
+        </div>
+      </section>
+    </section>
+    <div id="toast" class="toast" role="status"></div>
+  </main>
+</body>
+</html>
