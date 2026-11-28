@@ -1,19 +1,70 @@
 * { box-sizing: border-box; }
+
+/* ===== Tema: mengikuti pengaturan terang/gelap sistem HP ===== */
 :root {
-  color-scheme: dark;
-  --bg: #0b141a; --panel: #111d24; --panel-2: #182830;
-  --line: #263840; --text: #e9edef; --muted: #91a4ad;
-  --green: #19a879; --green-dark: #087c5a; --danger: #ff7777;
+  color-scheme: light dark;
+
+  /* Terang (default) */
+  --bg: #f0f2f5; --panel: #ffffff; --panel-2: #eef2f4; --line: #dce3e7;
+  --text: #111b21; --muted: #5f717b;
+  --green: #0a8c66; --green-dark: #07694d; --danger: #d63a3a;
+  --accent-text: #0a8c66;
+  --input-bg: #f7f9fa;
+  --avatar-bg: #d5f0e6; --avatar-text: #0a6b4e;
+  --bubble-in: #ffffff; --bubble-in-border: #e2e8eb;
+  --bubble-out: #d9fdd3; --bubble-out-text: #111b21;
+  --time: #667781;
+  --pop-bg: #ffffff; --pop-shadow: 0 8px 28px rgba(17, 27, 33, .18);
+  --banner-bg: #fdecec; --banner-border: #f3c4c4; --banner-text: #8a2b2b; --banner-strong: #c02f2f;
+  --chat-bg-1: #f4f7f8; --chat-bg-2: #e6ecef;
+  --overlay: rgba(17, 27, 33, .45);
+  --card-bg: rgba(255, 255, 255, .78);
+  --setup-bg-1: #e9f7f1; --setup-bg-2: #f0f2f5;
+  --particle-rgb: 10, 140, 102;
 }
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0b141a; --panel: #111d24; --panel-2: #182830; --line: #263840;
+    --text: #e9edef; --muted: #91a4ad;
+    --green: #19a879; --green-dark: #087c5a; --danger: #ff7777;
+    --accent-text: #61d6a9;
+    --input-bg: #0c171d;
+    --avatar-bg: #24463e; --avatar-text: #a8f0d3;
+    --bubble-in: #1d3038; --bubble-in-border: transparent;
+    --bubble-out: #075e4b; --bubble-out-text: #e9edef;
+    --time: #c0d0d0;
+    --pop-bg: #20343b; --pop-shadow: 0 8px 28px rgba(0, 0, 0, .45);
+    --banner-bg: #3a1f24; --banner-border: #5a2a31; --banner-text: #ffc2c2; --banner-strong: #ff8f8f;
+    --chat-bg-1: #14252b; --chat-bg-2: #0d191f;
+    --overlay: rgba(0, 0, 0, .62);
+    --card-bg: rgba(17, 29, 36, .78);
+    --setup-bg-1: #0f2a28; --setup-bg-2: #0b141a;
+    --particle-rgb: 97, 214, 169;
+  }
+}
+
 body { margin: 0; background: var(--bg); color: var(--text);
   font: 15px/1.45 system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
 button, input, textarea { font: inherit; }
 button { cursor: pointer; }
 .hidden { display: none !important; }
 .app-shell { min-height: 100vh; }
-.center-screen { min-height: 100vh; display: grid; place-items: center; padding: 20px; }
-.setup-card { width: min(100%, 410px); padding: 30px; border: 1px solid var(--line);
-  border-radius: 18px; background: var(--panel); display: flex; flex-direction: column; gap: 12px; }
+.center-screen { min-height: 100vh; display: grid; place-items: center; padding: 20px;
+  position: relative; overflow: hidden; }
+
+/* Halaman login / buat username */
+#setup-screen { background:
+  radial-gradient(ellipse at 20% 15%, var(--setup-bg-1) 0%, transparent 60%),
+  radial-gradient(ellipse at 85% 90%, var(--setup-bg-1) 0%, transparent 55%),
+  var(--setup-bg-2); }
+.particle-canvas { position: absolute; inset: 0; width: 100%; height: 100%;
+  display: block; pointer-events: none; z-index: 0; }
+.setup-card { position: relative; z-index: 1; width: min(100%, 410px); padding: 30px;
+  border: 1px solid var(--line); border-radius: 18px; background: var(--card-bg);
+  -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px);
+  box-shadow: 0 12px 40px rgba(0, 0, 0, .12);
+  display: flex; flex-direction: column; gap: 12px; }
 .brand-mark { width: 48px; height: 48px; border-radius: 15px; display: grid; place-items: center;
   background: var(--green); color: white; font-size: 25px; font-weight: 800; }
 h1, h2, p { margin-top: 0; }
@@ -22,7 +73,8 @@ h1, h2, p { margin-top: 0; }
 .small { font-size: 12px; }
 label { font-size: 13px; font-weight: 650; }
 input, textarea { width: 100%; min-width: 0; border: 1px solid var(--line); border-radius: 10px;
-  background: #0c171d; color: var(--text); padding: 12px 13px; outline: none; }
+  background: var(--input-bg); color: var(--text); padding: 12px 13px; outline: none; }
+input::placeholder, textarea::placeholder { color: var(--muted); opacity: .8; }
 input:focus, textarea:focus { border-color: var(--green); }
 .primary-button, .send-button { border: 0; border-radius: 10px; padding: 12px 16px;
   background: var(--green); color: white; font-weight: 700; }
@@ -52,13 +104,13 @@ input:focus, textarea:focus { border-color: var(--green); }
   background: transparent; padding: 11px; border-radius: 10px; }
 .search-result:hover, .conversation-item:hover, .conversation-item.selected { background: var(--panel-2); }
 .search-result { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.start-label { color: #61d6a9; font-size: 12px; }
+.start-label { color: var(--accent-text); font-size: 12px; }
 .section-heading { padding: 16px 16px 7px; color: var(--muted); font-size: 12px;
   font-weight: 750; text-transform: uppercase; letter-spacing: .08em; }
 .conversation-list { overflow-y: auto; padding: 0 8px 12px; }
 .conversation-item { display: flex; align-items: center; gap: 11px; }
 .avatar { width: 40px; height: 40px; flex: 0 0 40px; border-radius: 50%; display: grid;
-  place-items: center; background: #24463e; color: #a8f0d3; font-weight: 750; }
+  place-items: center; background: var(--avatar-bg); color: var(--avatar-text); font-weight: 750; }
 .conversation-meta { min-width: 0; flex: 1; }
 .conversation-name { display: block; font-weight: 650; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .conversation-sub { display: block; font-size: 12px; color: var(--muted); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
@@ -67,11 +119,11 @@ input:focus, textarea:focus { border-color: var(--green); }
 .conversation-item.blocked .conversation-name { color: var(--danger); }
 .empty-hint { padding: 10px; font-size: 13px; }
 .chat-panel { min-width: 0; display: flex; flex-direction: column; background:
-  radial-gradient(ellipse at center, #14252b 0%, #0d191f 75%); }
+  radial-gradient(ellipse at center, var(--chat-bg-1) 0%, var(--chat-bg-2) 75%); }
 .chat-placeholder { flex: 1; display: flex; flex-direction: column; align-items: center;
   justify-content: center; text-align: center; padding: 25px; }
 .placeholder-icon { width: 76px; height: 76px; border-radius: 50%; display: grid;
-  place-items: center; background: var(--panel-2); color: #70d9b2; font-size: 34px; margin-bottom: 18px; }
+  place-items: center; background: var(--panel-2); color: var(--accent-text); font-size: 34px; margin-bottom: 18px; }
 .chat-placeholder h2 { margin-bottom: 6px; }
 .active-chat { height: 100%; min-height: 0; display: flex; flex-direction: column; }
 .chat-header { justify-content: flex-start; gap: 12px; background: var(--panel); }
@@ -80,9 +132,11 @@ input:focus, textarea:focus { border-color: var(--green); }
 .messages { flex: 1; overflow-y: auto; padding: 22px clamp(14px, 5vw, 60px);
   display: flex; flex-direction: column; gap: 9px; }
 .message { cursor: pointer; max-width: min(75%, 520px); padding: 10px 13px 7px; border-radius: 12px;
-  background: #1d3038; overflow-wrap: anywhere; align-self: flex-start; }
-.message.mine { background: #075e4b; align-self: flex-end; }
-.message-time { display: block; text-align: right; margin-top: 4px; font-size: 10px; color: #c0d0d0; }
+  background: var(--bubble-in); color: var(--text); border: 1px solid var(--bubble-in-border);
+  overflow-wrap: anywhere; align-self: flex-start; }
+.message.mine { background: var(--bubble-out); color: var(--bubble-out-text);
+  border-color: transparent; align-self: flex-end; }
+.message-time { display: block; text-align: right; margin-top: 4px; font-size: 10px; color: var(--time); }
 .message-form { display: flex; gap: 10px; padding: 14px clamp(12px, 4vw, 45px);
   background: var(--panel); border-top: 1px solid var(--line); }
 .message-form { align-items: flex-end; }
@@ -90,26 +144,27 @@ input:focus, textarea:focus { border-color: var(--green); }
   max-height: 140px; line-height: 1.4; overflow-y: auto; }
 .send-button { width: 48px; flex: 0 0 48px; border-radius: 50%; font-size: 18px; }
 .toast { position: fixed; left: 50%; bottom: 22px; transform: translate(-50%, 20px);
-  opacity: 0; pointer-events: none; background: #20343b; border: 1px solid var(--line);
+  opacity: 0; pointer-events: none; background: var(--pop-bg); color: var(--text);
+  border: 1px solid var(--line); box-shadow: var(--pop-shadow);
   padding: 10px 16px; border-radius: 10px; transition: .2s; max-width: 90%; text-align: center; }
 .toast.show { opacity: 1; transform: translate(-50%, 0); }
 .message-text { white-space: pre-wrap; }
 .message-menu { position: fixed; z-index: 50; min-width: 200px; padding: 6px;
-  background: #20343b; border: 1px solid var(--line); border-radius: 12px;
-  box-shadow: 0 8px 28px rgba(0,0,0,.45); display: flex; flex-direction: column; }
+  background: var(--pop-bg); border: 1px solid var(--line); border-radius: 12px;
+  box-shadow: var(--pop-shadow); display: flex; flex-direction: column; }
 .message-menu button { border: 0; background: transparent; color: var(--text);
   text-align: left; padding: 11px 12px; border-radius: 8px; }
 .message-menu button:hover { background: var(--panel-2); }
 .message-menu button.danger { color: var(--danger); }
 /* Banner & blur untuk pihak yang diblokir */
-.block-banner { padding: 12px 18px; background: #3a1f24; border-bottom: 1px solid #5a2a31;
-  color: #ffc2c2; font-size: 13px; line-height: 1.5; }
-.block-banner strong { display: block; color: #ff8f8f; font-size: 14px; }
+.block-banner { padding: 12px 18px; background: var(--banner-bg); border-bottom: 1px solid var(--banner-border);
+  color: var(--banner-text); font-size: 13px; line-height: 1.5; }
+.block-banner strong { display: block; color: var(--banner-strong); font-size: 14px; }
 .messages.blurred { filter: blur(7px); pointer-events: none; user-select: none; }
 .message-form textarea:disabled { opacity: .6; }
 
 /* Popup / modal */
-.modal-overlay { position: fixed; inset: 0; z-index: 100; background: rgba(0,0,0,.62);
+.modal-overlay { position: fixed; inset: 0; z-index: 100; background: var(--overlay);
   display: grid; place-items: center; padding: 20px; }
 .modal { width: min(100%, 360px); max-height: 90vh; overflow-y: auto; background: var(--panel);
   border: 1px solid var(--line); border-radius: 16px; padding: 20px;
