@@ -377,7 +377,7 @@ async function searchUsers(term) {
     name.textContent = "@" + profile.username;
 
     if (isVerified(profile.id)) {
-      name.append(" ", verifiedBadge(14));
+      name.append(verifiedBadge(14));
     }
 
     const action = document.createElement("span");
@@ -678,17 +678,33 @@ function buildConversationItem(id, profile, lastMessage) {
 
   const top = document.createElement("span");
   top.className = "conversation-top";
-  top.append(name);
+  // Nama + lencana dibungkus agar lencana selalu menempel di belakang nama.
+  const nameWrap = document.createElement("span");
+
+  nameWrap.style.display = "flex";
+  nameWrap.style.alignItems = "center";
+  nameWrap.style.gap = "3px";
+  nameWrap.style.minWidth = "0";
+  nameWrap.style.flex = "0 1 auto";
+
+  name.style.flex = "0 1 auto";
+  name.style.minWidth = "0";
+
+  nameWrap.append(name);
 
   if (isVerified(profile.id)) {
-    top.append(verifiedBadge(15));
+    nameWrap.append(verifiedBadge(15, 0));
   }
+
+  top.append(nameWrap);
 
   // Jam pesan terakhir (waktu server).
   if (lastMessage && !blockedByMe) {
     const time = document.createElement("span");
 
     time.className = "conversation-time";
+    time.style.marginLeft = "auto";
+    time.style.paddingLeft = "8px";
     time.textContent = formatListTime(lastMessage.created_at);
 
     top.append(time);
@@ -2072,11 +2088,17 @@ function isVerified(userId) {
 }
 
 // Ikon lencana biru (konstanta statis, bukan input pengguna).
-function verifiedBadge(size = 16) {
+function verifiedBadge(size = 16, marginLeft = 3) {
   const span = document.createElement("span");
 
   span.className = "verified-badge";
   span.title = "Akun terverifikasi";
+
+  // Gaya langsung di elemen supaya tidak tertimpa aturan CSS lain.
+  span.style.display = "inline-flex";
+  span.style.verticalAlign = "-3px";
+  span.style.flex = "0 0 auto";
+  span.style.marginLeft = marginLeft + "px";
   span.innerHTML =
     '<svg viewBox="0 0 24 24" width="' + size + '" height="' + size +
     '" role="img" aria-label="Terverifikasi">' +
@@ -2115,7 +2137,7 @@ function renderMyUsername() {
   element.textContent = "@" + currentProfile.username;
 
   if (isVerified(currentUser.id)) {
-    element.append(" ", verifiedBadge(14));
+    element.append(verifiedBadge(14));
   }
 }
 
@@ -2127,7 +2149,7 @@ function renderActiveName() {
   element.textContent = displayName(activeProfile);
 
   if (isVerified(activeProfile.id)) {
-    element.append(" ", verifiedBadge(16));
+    element.append(verifiedBadge(16));
   }
 }
 
