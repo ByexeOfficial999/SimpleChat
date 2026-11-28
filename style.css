@@ -198,3 +198,11 @@ input:focus, textarea:focus { border-color: var(--green); }
   .back-button { display: inline-block; }
   .message { max-width: 88%; }
 }
+
+.conversation-top { display: flex; align-items: baseline; gap: 8px; }
+.conversation-top .conversation-name { flex: 1; min-width: 0; }
+.conversation-time { flex: 0 0 auto; font-size: 11px; color: var(--muted); }
+.conversation-bottom { display: flex; align-items: center; gap: 6px; }
+.conversation-preview { flex: 1; min-width: 0; font-size: 13px; color: var(--muted);
+  overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.conversation-preview.empty { font-style: italic; }
