@@ -41,6 +41,10 @@ input:focus, textarea:focus { border-color: var(--green); }
 .icon-button { border: 0; color: var(--text); background: transparent; font-size: 22px;
   border-radius: 9px; padding: 7px 10px; }
 .icon-button:hover { background: var(--panel-2); }
+.icon-button { display: inline-grid; place-items: center; }
+.header-actions { display: flex; align-items: center; gap: 2px; }
+.icon { display: inline-block; vertical-align: -3px; flex: 0 0 auto; }
+.pin-badge { display: inline-grid; place-items: center; color: var(--muted); }
 .search-area { padding: 16px; border-bottom: 1px solid var(--line); }
 .search-area label { display: block; margin-bottom: 8px; }
 .search-results { display: grid; gap: 5px; margin-top: 9px; }
@@ -58,7 +62,7 @@ input:focus, textarea:focus { border-color: var(--green); }
 .conversation-meta { min-width: 0; flex: 1; }
 .conversation-name { display: block; font-weight: 650; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .conversation-sub { display: block; font-size: 12px; color: var(--muted); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.pin-badge { margin-left: auto; font-size: 13px; flex: 0 0 auto; }
+.pin-badge { margin-left: auto; flex: 0 0 auto; }
 .conversation-item { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
 .conversation-item.blocked .conversation-name { color: var(--danger); }
 .empty-hint { padding: 10px; font-size: 13px; }
