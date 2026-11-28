@@ -58,6 +58,11 @@ let blocksByMe = new Map();
 let blocksOnMe = new Map();
 let blockExpiryTimer = null;
 
+// Status dibaca: kapan lawan chat terakhir membuka percakapan aktif.
+let otherLastReadAt = null;
+let readStateKnown = false;
+let markReadTimer = null;
+
 const BLOCK_DURATIONS = [
   { label: "30 Detik", seconds: 30 },
   { label: "1 Menit", seconds: 60 },
@@ -767,8 +772,10 @@ async function openConversation(conversationId, profile) {
     activeChannel = null;
   }
 
+  await loadReadState();
   await loadMessages();
   applyChatBlockState();
+  scheduleMarkRead();
 
   activeChannel = db
     .channel("messages-" + conversationId)
@@ -782,6 +789,11 @@ async function openConversation(conversationId, profile) {
       },
       (payload) => {
         appendMessage(payload.new);
+
+        // Pesan dari lawan chat yang sedang saya lihat -> tandai dibaca.
+        if (payload.new.sender_id !== currentUser.id) {
+          scheduleMarkRead();
+        }
       }
     )
     .on(
@@ -795,6 +807,25 @@ async function openConversation(conversationId, profile) {
         // Event DELETE tidak bisa difilter, jadi cukup hapus
         // dari layar kalau pesannya memang sedang tampil.
         removeMessageElement(payload.old?.id);
+      }
+    )
+    .on(
+      "postgres_changes",
+      {
+        event: "*",
+        schema: "public",
+        table: "conversation_reads",
+        filter: `conversation_id=eq.${conversationId}`
+      },
+      (payload) => {
+        const row = payload.new;
+
+        // Hanya peduli kapan LAWAN chat membaca.
+        if (row && row.user_id && row.user_id !== currentUser.id) {
+          otherLastReadAt = new Date(row.last_read_at).getTime();
+          readStateKnown = true;
+          updateReadStates();
+        }
       }
     )
     .subscribe((status) => {
@@ -887,6 +918,9 @@ function appendMessage(message) {
     (message.sender_id === currentUser.id ? " mine" : "");
 
   bubble.dataset.messageId = message.id;
+  bubble.dataset.createdAt = String(
+    new Date(message.created_at || Date.now()).getTime()
+  );
 
   const content = document.createElement("div");
   content.className = "message-text";
@@ -909,6 +943,7 @@ function appendMessage(message) {
   });
 
   box.append(bubble);
+  applyReadState(bubble);
 
   box.scrollTop = box.scrollHeight;
 }
@@ -1476,6 +1511,9 @@ async function closeActiveChat() {
   activeConversationId = null;
   activeProfile = null;
   hiddenMessageIds = new Set();
+  otherLastReadAt = null;
+  readStateKnown = false;
+  clearTimeout(markReadTimer);
 
   $("messages").replaceChildren();
   $("active-chat").classList.add("hidden");
@@ -1922,6 +1960,84 @@ async function setPin(profile, pin) {
     toast(readableError(error));
   }
 }
+
+
+// ==========================================
+// STATUS PESAN DIBACA
+// ==========================================
+
+// Ambil kapan lawan chat terakhir membuka percakapan ini.
+async function loadReadState() {
+  otherLastReadAt = null;
+  readStateKnown = false;
+
+  if (!activeConversationId) return;
+
+  const { data, error } = await db
+    .from("conversation_reads")
+    .select("last_read_at")
+    .eq("conversation_id", activeConversationId)
+    .neq("user_id", currentUser.id)
+    .maybeSingle();
+
+  if (error) {
+    // Tabel belum ada: jangan menandai apa pun sebagai "belum dibaca".
+    console.warn("conversation_reads belum siap:", error);
+    return;
+  }
+
+  otherLastReadAt = data?.last_read_at
+    ? new Date(data.last_read_at).getTime()
+    : null;
+
+  readStateKnown = true;
+}
+
+// Pesan saya yang dikirim setelah lawan chat terakhir membuka chat = belum dibaca.
+function applyReadState(bubble) {
+  if (!bubble.classList.contains("mine")) return;
+
+  const createdAt = Number(bubble.dataset.createdAt);
+
+  const unread =
+    readStateKnown &&
+    (otherLastReadAt === null || createdAt > otherLastReadAt);
+
+  bubble.classList.toggle("unread", unread);
+}
+
+function updateReadStates() {
+  $("messages")
+    .querySelectorAll(".message.mine")
+    .forEach(applyReadState);
+}
+
+// Tandai percakapan sebagai sudah saya baca (hanya jika benar-benar terlihat).
+function scheduleMarkRead() {
+  clearTimeout(markReadTimer);
+
+  markReadTimer = setTimeout(markConversationRead, 300);
+}
+
+async function markConversationRead() {
+  if (!activeConversationId || document.hidden) return;
+
+  // Chat tertutup (kembali ke list di HP) atau diburamkan karena blokir.
+  if (!$("chat-screen").classList.contains("mobile-chat")) return;
+  if ($("messages").classList.contains("blurred")) return;
+
+  const { error } = await db.rpc("mark_conversation_read", {
+    conv: activeConversationId
+  });
+
+  if (error) console.warn("Gagal menandai dibaca:", error);
+}
+
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) scheduleMarkRead();
+});
+
+window.addEventListener("focus", scheduleMarkRead);
 
 
 // ==========================================
