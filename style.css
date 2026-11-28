@@ -206,3 +206,6 @@ input:focus, textarea:focus { border-color: var(--green); }
 .conversation-preview { flex: 1; min-width: 0; font-size: 13px; color: var(--muted);
   overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .conversation-preview.empty { font-style: italic; }
+
+.message-text { transition: opacity .25s ease; }
+.message.mine.unread .message-text { opacity: .6; }
