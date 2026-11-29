@@ -9,6 +9,11 @@
   <title>SimpleChat</title>
   <meta name="description" content="SimpleChat adalah platform komunikasi berbasis web yang memungkinkan pengguna terhubung dan bertukar pesan secara langsung dengan mudah. Hadir dengan antarmuka sederhana, ringan, dan praktis untuk pengalaman chatting yang nyaman.">
   <meta name="google-site-verification" content="TxNtAb5nbb_Ke6lsdkQ-0Toldprc8eVIQVtki5resDE" />
+
+  <link rel="manifest" href="manifest.webmanifest">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <link rel="apple-touch-icon" href="SimpleChat.png">
   
   <!-- Open Graph -->
   <meta property="og:type" content="website">
@@ -61,6 +66,9 @@
             <div id="my-username" class="muted small"></div>
           </div>
           <div class="header-actions">
+            <button id="notify-button" class="icon-button" title="Aktifkan notifikasi pesan baru" aria-label="Notifikasi">
+  <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg>
+            </button>
             <button id="verify-button" class="icon-button" title="Klaim Lencana Terverifikasi" aria-label="Lencana terverifikasi">
   <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path class="badge-shape" d="M3.85 8.62a4 4 0 0 1 4.78-4.77 4 4 0 0 1 6.74 0 4 4 0 0 1 4.78 4.78 4 4 0 0 1 0 6.74 4 4 0 0 1-4.77 4.78 4 4 0 0 1-6.75 0 4 4 0 0 1-4.78-4.77 4 4 0 0 1 0-6.76Z"/><path class="badge-check" d="m9 12 2 2 4-4"/></svg>
             </button>
