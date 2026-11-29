@@ -1106,7 +1106,8 @@ function appendMessage(message) {
 
     navigator.vibrate?.(15);
 
-    openMessageMenu({ clientX: x, clientY: y }, message, bubble);
+  // Tekan lama = langsung masuk mode Spotlight (blur + emoji + menu).
+    enterSpotlightMode(message, bubble);
   });
 
   bubble.addEventListener("click", (event) => {
