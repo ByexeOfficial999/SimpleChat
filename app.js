@@ -2407,27 +2407,226 @@ async function syncPushSubscription() {
   updateNotifyUi();
 }
 
+// Batas waktu agar proses tidak menggantung tanpa kabar.
+function withTimeout(promise, ms) {
+  return Promise.race([
+    promise,
+    new Promise((_, reject) => {
+      setTimeout(() => {
+        const error = new Error("Service worker belum aktif.");
+
+        error.name = "ServiceWorkerTimeout";
+        reject(error);
+      }, ms);
+    })
+  ]);
+}
+
+// Ubah error teknis menjadi penjelasan yang bisa dipahami + langkah perbaikan.
+function describePushError(error, stage) {
+  const name = error?.name || "Error";
+  const message = String(error?.message || "");
+  const lower = message.toLowerCase();
+
+  if (stage === "simpan") {
+    return {
+      title: "Gagal menyimpan ke server",
+      text:
+        "Notifikasi sudah terdaftar di browser, tetapi gagal disimpan di " +
+        "server Supabase.",
+      tips: [
+        "Pastikan SQL migrasi_push.sql sudah dijalankan di Supabase.",
+        "Pastikan koneksi internet stabil, lalu coba lagi."
+      ]
+    };
+  }
+
+  if (name === "OfflineError" || !navigator.onLine) {
+    return {
+      title: "Tidak ada koneksi internet",
+      text: "Notifikasi butuh internet untuk mendaftar ke layanan push.",
+      tips: ["Sambungkan ke Wi-Fi atau data seluler, lalu coba lagi."]
+    };
+  }
+
+  if (name === "NotAllowedError") {
+    return {
+      title: "Izin notifikasi ditolak",
+      text: "Browser menolak izin notifikasi untuk situs ini.",
+      tips: [
+        "Ketuk ikon gembok di address bar > Izin > Notifikasi > Izinkan.",
+        "Pastikan notifikasi untuk browser tidak dimatikan di pengaturan HP.",
+        "Jangan memakai tab penyamaran (incognito)."
+      ]
+    };
+  }
+
+  if (name === "ServiceWorkerTimeout" || stage === "sw") {
+    return {
+      title: "Service worker belum aktif",
+      text:
+        "File sw.js belum berjalan, jadi pendaftaran notifikasi tidak bisa " +
+        "dilanjutkan.",
+      tips: [
+        "Muat ulang halaman, lalu coba lagi.",
+        "Pastikan sw.js ada di folder yang sama dengan index.html.",
+        "Web harus dibuka lewat HTTPS (alamat github.io)."
+      ]
+    };
+  }
+
+  if (name === "AbortError" || lower.includes("push service")) {
+    return {
+      title: "Layanan push tidak bisa dihubungi",
+      text:
+        "Browser gagal mendaftar ke layanan push bawaan (di Chrome: milik " +
+        "Google). Ini masalah di perangkat atau jaringan, bukan di web ini.",
+      tips: [
+        "Matikan VPN dan DNS pribadi (Private DNS), lalu coba pindah antara " +
+          "Wi-Fi dan data seluler.",
+        "Pastikan Google Play Services ada dan sudah diperbarui di Play Store.",
+        "Pastikan tanggal dan jam HP diatur otomatis.",
+        "Di Brave: aktifkan \"Gunakan layanan Google untuk pesan push\" di " +
+          "pengaturan Privasi.",
+        "Jangan batasi baterai/data latar belakang untuk Chrome dan Google " +
+          "Play Services.",
+        "Ketuk ikon gembok > Pengaturan situs > Hapus & reset, lalu muat " +
+          "ulang dan coba lagi.",
+        "HP tanpa layanan Google: coba Firefox untuk Android."
+      ]
+    };
+  }
+
+  if (name === "InvalidStateError") {
+    return {
+      title: "Langganan lama bermasalah",
+      text: "Ada data langganan lama yang bentrok dengan yang baru.",
+      tips: [
+        "Ketuk ikon gembok > Pengaturan situs > Hapus & reset, lalu muat " +
+          "ulang dan coba lagi."
+      ]
+    };
+  }
+
+  if (name === "NotSupportedError") {
+    return {
+      title: "Browser tidak mendukung",
+      text: "Browser atau perangkat ini tidak mendukung notifikasi push.",
+      tips: ["Coba Chrome, Edge, atau Firefox versi terbaru."]
+    };
+  }
+
+  if (name === "SecurityError") {
+    return {
+      title: "Koneksi tidak aman",
+      text: "Notifikasi hanya bisa dipakai di situs HTTPS.",
+      tips: ["Buka web lewat alamat https:// (github.io)."]
+    };
+  }
+
+  return {
+    title: "Gagal mengaktifkan notifikasi",
+    text: "Terjadi kesalahan yang belum dikenali.",
+    tips: ["Muat ulang halaman lalu coba lagi."]
+  };
+}
+
+function showPushError(error, stage) {
+  const info = describePushError(error, stage);
+
+  const content = document.createElement("div");
+
+  content.style.display = "grid";
+  content.style.gap = "10px";
+
+  const list = document.createElement("ul");
+
+  list.style.margin = "0";
+  list.style.paddingLeft = "18px";
+  list.style.fontSize = "14px";
+  list.style.display = "grid";
+  list.style.gap = "6px";
+
+  info.tips.forEach((tip) => {
+    const item = document.createElement("li");
+
+    item.textContent = tip;
+    list.append(item);
+  });
+
+  const detail = document.createElement("p");
+
+  detail.style.fontSize = "12px";
+  detail.textContent =
+    "Detail teknis: " + (error?.name || "Error") + " - " +
+    (error?.message || "tanpa pesan");
+
+  content.append(list, detail);
+
+  openModal({
+    title: info.title,
+    text: info.text,
+    content,
+    actions: [{ label: "Tutup", kind: "ghost" }]
+  });
+}
+
 async function enablePushNotifications() {
+  let stage = "izin";
+
   try {
+    if (!navigator.onLine) {
+      const offline = new Error("Perangkat sedang offline.");
+
+      offline.name = "OfflineError";
+      throw offline;
+    }
+
     // Harus dipanggil langsung dari ketukan pengguna.
     const permission = await Notification.requestPermission();
 
     if (permission !== "granted") {
-      toast("Izin notifikasi tidak diberikan.");
-      updateNotifyUi();
-      return;
+      const denied = new Error("Izin notifikasi tidak diberikan.");
+
+      denied.name = "NotAllowedError";
+      throw denied;
     }
 
-    const registration = await navigator.serviceWorker.ready;
+    stage = "sw";
+
+    const registration = await withTimeout(
+      navigator.serviceWorker.ready,
+      8000
+    );
+
+    stage = "subscribe";
+
+    const applicationServerKey = urlBase64ToUint8Array(VAPID_PUBLIC_KEY);
 
     let subscription = await registration.pushManager.getSubscription();
 
     if (!subscription) {
-      subscription = await registration.pushManager.subscribe({
-        userVisibleOnly: true,
-        applicationServerKey: urlBase64ToUint8Array(VAPID_PUBLIC_KEY)
-      });
+      try {
+        subscription = await registration.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey
+        });
+      } catch (error) {
+        if (error?.name !== "InvalidStateError") throw error;
+
+        // Langganan lama dengan kunci berbeda: hapus lalu daftar ulang.
+        const old = await registration.pushManager.getSubscription();
+
+        if (old) await old.unsubscribe();
+
+        subscription = await registration.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey
+        });
+      }
     }
+
+    stage = "simpan";
 
     await savePushSubscription(subscription);
     await updateNotifyUi();
@@ -2435,8 +2634,10 @@ async function enablePushNotifications() {
     toast("Notifikasi pesan baru diaktifkan.");
 
   } catch (error) {
-    console.error(error);
-    toast("Gagal mengaktifkan notifikasi: " + readableError(error));
+    console.error("Aktivasi push gagal (tahap: " + stage + "):", error);
+
+    showPushError(error, stage);
+    updateNotifyUi();
   }
 }
 
