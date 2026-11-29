@@ -552,6 +552,7 @@ async function loadConversations() {
     .filter(entry => entry.profile);
 
   const lastMessages = await loadLastMessages(entries.map(e => e.id));
+  const myReads = await loadMyReads(entries.map(e => e.id));
 
   const lastTime = (id) => {
     const last = lastMessages.get(id);
@@ -579,8 +580,60 @@ async function loadConversations() {
   }
 
   entries.forEach(({ id, profile }) => {
-    list.append(buildConversationItem(id, profile, lastMessages.get(id)));
+    const last = lastMessages.get(id);
+
+    list.append(
+      buildConversationItem(id, profile, last, isUnread(id, last, myReads))
+    );
   });
+}
+
+// Kapan terakhir saya membuka tiap percakapan (null = tabel belum siap).
+async function loadMyReads(ids) {
+  if (!ids.length) return new Map();
+
+  const { data, error } = await db
+    .from("conversation_reads")
+    .select("conversation_id, last_read_at")
+    .eq("user_id", currentUser.id)
+    .in("conversation_id", ids);
+
+  if (error) {
+    console.warn("conversation_reads belum siap:", error);
+    return null;
+  }
+
+  return new Map(
+    data.map((row) => [
+      row.conversation_id,
+      new Date(row.last_read_at).getTime()
+    ])
+  );
+}
+
+// Percakapan yang sedang saya lihat sekarang di layar.
+function isChatVisibleNow(conversationId) {
+  return (
+    conversationId === activeConversationId &&
+    !document.hidden &&
+    $("chat-screen").classList.contains("mobile-chat") &&
+    !$("messages").classList.contains("blurred")
+  );
+}
+
+// Belum dibaca = pesan terakhir dari lawan chat dan lebih baru dari
+// terakhir kali saya membuka percakapan itu.
+function isUnread(conversationId, lastMessage, myReads) {
+  if (!myReads || !lastMessage) return false;
+  if (lastMessage.sender_id === currentUser.id) return false;
+  if (isChatVisibleNow(conversationId)) return false;
+
+  const readAt = myReads.get(conversationId);
+
+  return (
+    readAt === undefined ||
+    new Date(lastMessage.created_at).getTime() > readAt
+  );
 }
 
 // Pesan terakhir tiap percakapan (melewati pesan yang saya hapus "untuk saya").
@@ -650,9 +703,13 @@ function formatListTime(value) {
   });
 }
 
-function buildConversationItem(id, profile, lastMessage) {
+function buildConversationItem(id, profile, lastMessage, unread = false) {
   const prefs = chatPrefs.get(profile.id);
   const blockedByMe = isBlockActive(blocksByMe.get(profile.id));
+
+  // Penanda belum dibaca tidak ditampilkan pada chat yang diblokir.
+  const showUnread =
+    unread && !blockedByMe && !isBlockActive(blocksOnMe.get(profile.id));
 
   const button = document.createElement("button");
 
@@ -706,6 +763,11 @@ function buildConversationItem(id, profile, lastMessage) {
     time.className = "conversation-time";
     time.style.marginLeft = "auto";
     time.style.paddingLeft = "8px";
+
+    if (showUnread) {
+      time.style.color = "var(--accent-text)";
+      time.style.fontWeight = "600";
+    }
     time.textContent = formatListTime(lastMessage.created_at);
 
     top.append(time);
@@ -740,6 +802,11 @@ function buildConversationItem(id, profile, lastMessage) {
 
     preview.textContent =
       (lastMessage.sender_id === currentUser.id ? "Anda: " : "") + text;
+
+    if (showUnread) {
+      preview.style.color = "var(--text)";
+      preview.style.fontWeight = "600";
+    }
   } else {
     preview.textContent = "Belum ada pesan";
     preview.classList.add("empty");
@@ -754,6 +821,23 @@ function buildConversationItem(id, profile, lastMessage) {
     pin.append(svgIcon("pin", 15));
 
     bottom.append(pin);
+  }
+
+  // Titik hijau = ada pesan yang belum dibaca (tanpa jumlah).
+  if (showUnread) {
+    const dot = document.createElement("span");
+
+    dot.className = "unread-dot";
+    dot.title = "Pesan belum dibaca";
+    dot.setAttribute("aria-label", "Pesan belum dibaca");
+    dot.style.width = "10px";
+    dot.style.height = "10px";
+    dot.style.borderRadius = "50%";
+    dot.style.background = "var(--green)";
+    dot.style.flex = "0 0 auto";
+    dot.style.marginLeft = "4px";
+
+    bottom.append(dot);
   }
 
   meta.append(bottom);
@@ -2070,7 +2154,13 @@ async function markConversationRead() {
     conv: activeConversationId
   });
 
-  if (error) console.warn("Gagal menandai dibaca:", error);
+  if (error) {
+    console.warn("Gagal menandai dibaca:", error);
+    return;
+  }
+
+  // Titik hijau di list chat ikut hilang.
+  scheduleInboxRefresh();
 }
 
 document.addEventListener("visibilitychange", () => {
