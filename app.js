@@ -1310,19 +1310,24 @@ function positionMenu(menu, x, y) {
   menu.style.top = top + "px";
 }
 
-function openMessageMenu(event, message, spotlightTarget = null) {
-  closeAllMenus();
+function openMessageMenu(event, message, bubble = null) {
+  const inSpotlight = Boolean(spotlightBubble);
+
+  // Tutup menu lama, JANGAN sentuh spotlight yang sedang aktif.
+  [messageMenu, chatMenu].forEach((menu) => {
+    menu.classList.add("hidden");
+    menu.replaceChildren();
+  });
 
   addMenuItem(messageMenu, "Balas", () => setReplyTarget(message));
-
   addMenuItem(messageMenu, "Salin", () => copyMessage(message));
 
-  // Mode tampilan bersih (tanpa menu) untuk tangkapan layar.
-  if (spotlightTarget) {
+  // Opsi Spotlight hanya muncul saat BELUM di spotlight.
+  if (!inSpotlight && bubble) {
     addMenuItem(
       messageMenu,
       "Spotlight Effect",
-      enterCleanSpotlight,
+      () => enterSpotlightMode(message, bubble),
       false,
       true
     );
@@ -1343,20 +1348,15 @@ function openMessageMenu(event, message, spotlightTarget = null) {
     );
   }
 
-  if (spotlightTarget) {
-    // Tekan lama: pesan disorot, menu muncul di dekat pesan.
-    showSpotlight(spotlightTarget);
-
+  if (bubble) {
     positionMenuNear(
       messageMenu,
-      spotlightTarget.getBoundingClientRect(),
+      bubble.getBoundingClientRect(),
       message.sender_id === currentUser.id
     );
-
-    return;
+  } else if (event) {
+    positionMenu(messageMenu, event.clientX, event.clientY);
   }
-
-  positionMenu(messageMenu, event.clientX, event.clientY);
 }
 
 document.addEventListener("click", (event) => {
