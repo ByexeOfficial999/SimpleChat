@@ -250,6 +250,7 @@ $("username-form").addEventListener("submit", async (event) => {
 async function enterChat() {
   await loadVerifiedUsers([currentUser.id]);
   updateVerifiedUi();
+  syncPushSubscription();
 
   showScreen("chat");
 
@@ -2305,6 +2306,237 @@ $("verify-button")?.addEventListener("click", openBadgeModal);
 
 
 // ==========================================
+// NOTIFIKASI PUSH (WEB PUSH)
+// ==========================================
+
+// Kunci publik VAPID (aman dibagikan). Pasangannya ada di secret Edge Function.
+const VAPID_PUBLIC_KEY =
+  "BD4LAosQnD6ac1vzzddXKEYMdKjwxMB0lFhgdNz4ASRvPSFwuK6bFsbPEhvBOydIkREJ5aCJAOK7M0v_1fNpZJE";
+
+const pushSupported =
+  "serviceWorker" in navigator &&
+  "PushManager" in window &&
+  "Notification" in window;
+
+const isIOS =
+  /iPad|iPhone|iPod/.test(navigator.userAgent) ||
+  (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+
+const isStandalone =
+  window.matchMedia("(display-mode: standalone)").matches ||
+  window.navigator.standalone === true;
+
+function urlBase64ToUint8Array(base64String) {
+  const padding = "=".repeat((4 - (base64String.length % 4)) % 4);
+
+  const base64 = (base64String + padding)
+    .replace(/-/g, "+")
+    .replace(/_/g, "/");
+
+  const raw = atob(base64);
+
+  return Uint8Array.from([...raw].map((char) => char.charCodeAt(0)));
+}
+
+async function registerServiceWorker() {
+  if (!("serviceWorker" in navigator)) return;
+
+  try {
+    await navigator.serviceWorker.register("sw.js");
+  } catch (error) {
+    console.warn("Service worker gagal didaftarkan:", error);
+  }
+}
+
+registerServiceWorker();
+
+async function getPushSubscription() {
+  if (!pushSupported) return null;
+
+  const registration = await navigator.serviceWorker.getRegistration();
+
+  return registration ? registration.pushManager.getSubscription() : null;
+}
+
+async function savePushSubscription(subscription) {
+  const json = subscription.toJSON();
+
+  const { error } = await db.rpc("save_push_subscription", {
+    p_endpoint: json.endpoint,
+    p_p256dh: json.keys?.p256dh,
+    p_auth: json.keys?.auth,
+    p_user_agent: navigator.userAgent
+  });
+
+  if (error) throw error;
+}
+
+// Tombol lonceng: hijau saat notifikasi aktif.
+async function updateNotifyUi() {
+  const button = $("notify-button");
+
+  if (!button) return;
+
+  let active = false;
+
+  if (pushSupported && Notification.permission === "granted") {
+    active = Boolean(await getPushSubscription());
+  }
+
+  button.style.color = active ? "var(--accent-text)" : "";
+
+  button.title = active
+    ? "Notifikasi aktif"
+    : "Aktifkan notifikasi pesan baru";
+}
+
+// Dipanggil saat masuk: pastikan langganan perangkat ini terdaftar di akun aktif.
+async function syncPushSubscription() {
+  try {
+    if (pushSupported && Notification.permission === "granted") {
+      await navigator.serviceWorker.ready;
+
+      const subscription = await getPushSubscription();
+
+      if (subscription) await savePushSubscription(subscription);
+    }
+  } catch (error) {
+    console.warn("Sinkron push gagal:", error);
+  }
+
+  updateNotifyUi();
+}
+
+async function enablePushNotifications() {
+  try {
+    // Harus dipanggil langsung dari ketukan pengguna.
+    const permission = await Notification.requestPermission();
+
+    if (permission !== "granted") {
+      toast("Izin notifikasi tidak diberikan.");
+      updateNotifyUi();
+      return;
+    }
+
+    const registration = await navigator.serviceWorker.ready;
+
+    let subscription = await registration.pushManager.getSubscription();
+
+    if (!subscription) {
+      subscription = await registration.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: urlBase64ToUint8Array(VAPID_PUBLIC_KEY)
+      });
+    }
+
+    await savePushSubscription(subscription);
+    await updateNotifyUi();
+
+    toast("Notifikasi pesan baru diaktifkan.");
+
+  } catch (error) {
+    console.error(error);
+    toast("Gagal mengaktifkan notifikasi: " + readableError(error));
+  }
+}
+
+async function disablePushNotifications() {
+  try {
+    const subscription = await getPushSubscription();
+
+    if (subscription) {
+      await db.rpc("delete_push_subscription", {
+        p_endpoint: subscription.endpoint
+      });
+
+      await subscription.unsubscribe();
+    }
+
+    await updateNotifyUi();
+
+    toast("Notifikasi dimatikan.");
+
+  } catch (error) {
+    console.error(error);
+    toast("Gagal mematikan notifikasi: " + readableError(error));
+  }
+}
+
+async function openNotifyModal() {
+  if (!pushSupported) {
+    const needsInstall = isIOS && !isStandalone;
+
+    openModal({
+      title: "Notifikasi belum tersedia",
+      text: needsInstall
+        ? "Di iPhone/iPad, notifikasi hanya bisa dipakai jika web ini " +
+          "ditambahkan ke Layar Utama: ketuk tombol Bagikan, pilih " +
+          "\"Tambahkan ke Layar Utama\", lalu buka SimpleChat dari ikon itu."
+        : "Browser ini tidak mendukung notifikasi web. Coba Chrome, Edge, " +
+          "atau Firefox versi terbaru.",
+      actions: [{ label: "Tutup", kind: "ghost" }]
+    });
+
+    return;
+  }
+
+  if (Notification.permission === "denied") {
+    openModal({
+      title: "Izin notifikasi diblokir",
+      text:
+        "Buka pengaturan situs di browser (ikon gembok di address bar, " +
+        "lalu Izin > Notifikasi > Izinkan), kemudian coba lagi.",
+      actions: [{ label: "Tutup", kind: "ghost" }]
+    });
+
+    return;
+  }
+
+  const subscription =
+    Notification.permission === "granted"
+      ? await getPushSubscription()
+      : null;
+
+  if (subscription) {
+    openModal({
+      title: "Notifikasi aktif",
+      text:
+        "Anda akan menerima notifikasi \"Pesan baru dari @username\" " +
+        "saat aplikasi tidak sedang dibuka. Isi pesan tidak ditampilkan.",
+      actions: [
+        {
+          label: "Matikan notifikasi",
+          kind: "danger",
+          onClick: disablePushNotifications
+        },
+        { label: "Tutup", kind: "ghost" }
+      ]
+    });
+
+    return;
+  }
+
+  openModal({
+    title: "Aktifkan notifikasi?",
+    text:
+      "Anda akan menerima notifikasi \"Pesan baru dari @username\" saat ada " +
+      "pesan masuk dan aplikasi tidak sedang dibuka. Isi pesan tidak " +
+      "ditampilkan.",
+    actions: [
+      {
+        label: "Aktifkan",
+        kind: "primary",
+        onClick: enablePushNotifications
+      },
+      { label: "Batal", kind: "ghost" }
+    ]
+  });
+}
+
+$("notify-button")?.addEventListener("click", openNotifyModal);
+
+
+// ==========================================
 // GANTI USERNAME
 // ==========================================
 
@@ -2433,6 +2665,17 @@ $("logout-button").addEventListener("click", async () => {
 
   clearTimeout(inboxRefreshTimer);
   clearTimeout(blockExpiryTimer);
+
+  // Perangkat ini tidak lagi menerima notifikasi untuk akun yang keluar.
+  try {
+    const sub = await getPushSubscription();
+
+    if (sub) {
+      await db.rpc("delete_push_subscription", { p_endpoint: sub.endpoint });
+    }
+  } catch (error) {
+    console.warn("Gagal melepas langganan push:", error);
+  }
 
   await db.auth.signOut();
 
