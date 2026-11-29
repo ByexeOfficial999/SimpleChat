@@ -71,6 +71,12 @@ let verifiedUsers = new Set();
 let replyTarget = null;
 let messageCache = new Map();
 
+// Efek spotlight pada pesan yang ditekan lama.
+let spotlightOverlay = null;
+let spotlightBubble = null;
+let spotlightSaved = null;
+let spotlightOpenedAt = 0;
+
 // Indikator "sedang mengetik".
 let typingStopTimer = null;
 let typingHideTimer = null;
@@ -1088,6 +1094,20 @@ function appendMessage(message) {
 
   bubble.append(content, time);
 
+  // Tekan lama = efek spotlight + menu. Seleksi teks bawaan dimatikan
+  // supaya tidak bentrok (gunakan menu "Salin" untuk menyalin pesan).
+  bubble.style.userSelect = "none";
+  bubble.style.webkitUserSelect = "none";
+  bubble.style.webkitTouchCallout = "none";
+
+  attachLongPress(bubble, (x, y) => {
+    if ($("messages").classList.contains("blurred")) return;
+
+    navigator.vibrate?.(15);
+
+    openMessageMenu({ clientX: x, clientY: y }, message, bubble);
+  });
+
   bubble.addEventListener("click", (event) => {
     // Jangan ganggu user yang sedang menyeleksi teks.
     if (String(window.getSelection()).length > 0) return;
@@ -1235,6 +1255,8 @@ function closeAllMenus() {
     menu.classList.add("hidden");
     menu.replaceChildren();
   });
+
+  removeSpotlight();
 }
 
 function closeMessageMenu() {
@@ -1278,7 +1300,7 @@ function positionMenu(menu, x, y) {
   menu.style.top = top + "px";
 }
 
-function openMessageMenu(event, message) {
+function openMessageMenu(event, message, spotlightTarget = null) {
   closeAllMenus();
 
   addMenuItem(messageMenu, "Balas", () => setReplyTarget(message));
@@ -1298,6 +1320,19 @@ function openMessageMenu(event, message) {
       () => deleteMessageForEveryone(message),
       true
     );
+  }
+
+  if (spotlightTarget) {
+    // Tekan lama: pesan disorot, menu muncul di dekat pesan.
+    showSpotlight(spotlightTarget);
+
+    positionMenuNear(
+      messageMenu,
+      spotlightTarget.getBoundingClientRect(),
+      message.sender_id === currentUser.id
+    );
+
+    return;
   }
 
   positionMenu(messageMenu, event.clientX, event.clientY);
@@ -3311,6 +3346,117 @@ if (chatHeaderBar && !$("chat-menu-button")) {
   });
 
   chatHeaderBar.append(moreButton);
+}
+
+
+// ==========================================
+// SPOTLIGHT PESAN (TEKAN LAMA)
+// ==========================================
+
+const prefersReducedMotion = window.matchMedia(
+  "(prefers-reduced-motion: reduce)"
+);
+
+// Satu pesan tetap tajam di atas lapisan gelap + blur.
+function showSpotlight(bubble) {
+  removeSpotlight();
+
+  const overlay = document.createElement("div");
+
+  overlay.className = "message-spotlight";
+  overlay.style.cssText =
+    "position:fixed;inset:0;z-index:40;background:rgba(0,0,0,.5);" +
+    "backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);";
+
+  const animate = !prefersReducedMotion.matches;
+
+  if (animate) {
+    overlay.style.opacity = "0";
+    overlay.style.transition = "opacity .18s ease";
+  }
+
+  // Klik/tap di luar pesan menutup spotlight. Abaikan "klik hantu"
+  // yang muncul tepat setelah jari diangkat dari tekan lama.
+  overlay.addEventListener("click", (event) => {
+    event.stopPropagation();
+
+    if (Date.now() - spotlightOpenedAt < 500) return;
+
+    closeAllMenus();
+  });
+
+  document.body.append(overlay);
+
+  spotlightOverlay = overlay;
+  spotlightBubble = bubble;
+  spotlightOpenedAt = Date.now();
+
+  spotlightSaved = {
+    position: bubble.style.position,
+    zIndex: bubble.style.zIndex,
+    transform: bubble.style.transform,
+    transformOrigin: bubble.style.transformOrigin,
+    transition: bubble.style.transition,
+    boxShadow: bubble.style.boxShadow
+  };
+
+  // Pesan naik di atas lapisan gelap, tetap di posisinya semula.
+  bubble.style.position = "relative";
+  bubble.style.zIndex = "45";
+  bubble.style.transformOrigin = bubble.classList.contains("mine")
+    ? "right center"
+    : "left center";
+  bubble.style.boxShadow = "0 10px 30px rgba(0,0,0,.45)";
+
+  if (animate) {
+    bubble.style.transition = "transform .18s ease";
+    bubble.style.transform = "scale(1.03)";
+
+    requestAnimationFrame(() => {
+      overlay.style.opacity = "1";
+    });
+  }
+}
+
+function removeSpotlight() {
+  if (spotlightBubble && spotlightSaved) {
+    Object.assign(spotlightBubble.style, spotlightSaved);
+  }
+
+  spotlightOverlay?.remove();
+
+  spotlightOverlay = null;
+  spotlightBubble = null;
+  spotlightSaved = null;
+}
+
+// Menu di bawah pesan (atau di atasnya jika tidak muat), rata sisi pesan.
+function positionMenuNear(menu, rect, alignRight) {
+  menu.classList.remove("hidden");
+
+  const box = menu.getBoundingClientRect();
+  const margin = 8;
+
+  let top = rect.bottom + 8;
+
+  if (top + box.height > window.innerHeight - margin) {
+    top = rect.top - box.height - 8;
+  }
+
+  top = Math.min(
+    Math.max(margin, top),
+    window.innerHeight - box.height - margin
+  );
+
+  let left = alignRight ? rect.right - box.width : rect.left;
+
+  left = Math.min(
+    Math.max(margin, left),
+    window.innerWidth - box.width - margin
+  );
+
+  menu.style.left = left + "px";
+  menu.style.top = top + "px";
 }
 
 
