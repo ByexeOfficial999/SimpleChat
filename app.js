@@ -71,6 +71,11 @@ let verifiedUsers = new Set();
 let replyTarget = null;
 let messageCache = new Map();
 
+// Indikator "sedang mengetik".
+let typingStopTimer = null;
+let typingHideTimer = null;
+let lastTypingSentAt = 0;
+
 const BLOCK_DURATIONS = [
   { label: "30 Detik", seconds: 30 },
   { label: "1 Menit", seconds: 60 },
@@ -888,6 +893,7 @@ async function openConversation(conversationId, profile) {
   activeConversationId = conversationId;
   activeProfile = profile;
   clearReply();
+  setTypingIndicator(false);
 
   renderActiveName();
 
@@ -921,6 +927,7 @@ async function openConversation(conversationId, profile) {
 
         // Pesan dari lawan chat yang sedang saya lihat -> tandai dibaca.
         if (payload.new.sender_id !== currentUser.id) {
+          setTypingIndicator(false);
           scheduleMarkRead();
         }
       }
@@ -963,6 +970,9 @@ async function openConversation(conversationId, profile) {
         }
       }
     )
+    .on("broadcast", { event: "typing" }, (payload) => {
+      handleTyping(payload.payload);
+    })
     .subscribe((status) => {
       if (status === "CHANNEL_ERROR") {
         toast("Koneksi realtime pesan bermasalah.");
@@ -1064,7 +1074,7 @@ function appendMessage(message) {
 
   const content = document.createElement("div");
   content.className = "message-text";
-  content.textContent = String(message.content ?? "");
+  renderMessageText(content, String(message.content ?? ""));
 
   const time = document.createElement("span");
 
@@ -1151,6 +1161,10 @@ $("message-form").addEventListener("submit", async (event) => {
     // Realtime duplicate is prevented by appendMessage().
     appendMessage(savedMessage);
     clearReply();
+
+    clearTimeout(typingStopTimer);
+    sendTyping(false);
+    lastTypingSentAt = 0;
 
     input.value = "";
     autoResizeInput();
@@ -1669,6 +1683,7 @@ async function closeActiveChat() {
   clearTimeout(markReadTimer);
   clearReply();
   messageCache = new Map();
+  setTypingIndicator(false);
 
   $("messages").replaceChildren();
   $("active-chat").classList.add("hidden");
@@ -3045,6 +3060,201 @@ function jumpToMessage(messageId) {
     target.style.outlineOffset = "";
   }, 1300);
 }
+
+
+// ==========================================
+// TAUTAN YANG BISA DIKETUK
+// ==========================================
+
+// true = tampilkan konfirmasi sebelum membuka tautan (lebih aman).
+const CONFIRM_EXTERNAL_LINKS = true;
+
+const LINK_PATTERN = /(https?:\/\/[^\s<>"']+|www\.[^\s<>"']+)/gi;
+
+function normalizeLink(raw) {
+  try {
+    const url = new URL(/^https?:\/\//i.test(raw) ? raw : "https://" + raw);
+
+    if (url.protocol !== "https:" && url.protocol !== "http:") return null;
+    if (!url.hostname.includes(".")) return null;
+
+    return url.href;
+  } catch {
+    return null;
+  }
+}
+
+// Isi pesan ditulis sebagai teks biasa; hanya URL http/https yang jadi tautan.
+function renderMessageText(container, text) {
+  container.replaceChildren();
+
+  let lastIndex = 0;
+
+  for (const match of text.matchAll(LINK_PATTERN)) {
+    let raw = match[0];
+    const start = match.index;
+
+    // Tanda baca di ujung kalimat bukan bagian dari tautan.
+    while (/[.,!?;:)\]}]$/.test(raw)) raw = raw.slice(0, -1);
+
+    const href = normalizeLink(raw);
+
+    if (!href || !raw) continue;
+
+    if (start > lastIndex) {
+      container.append(text.slice(lastIndex, start));
+    }
+
+    const link = document.createElement("a");
+
+    link.textContent = raw;
+    link.href = href;
+    link.target = "_blank";
+    link.rel = "noopener noreferrer nofollow";
+    link.style.cssText =
+      "color:inherit;text-decoration:underline;text-underline-offset:2px;" +
+      "font-weight:600;word-break:break-all;";
+
+    link.addEventListener("click", (event) => {
+      // Jangan ikut membuka menu pesan.
+      event.stopPropagation();
+
+      if (!CONFIRM_EXTERNAL_LINKS) return;
+
+      event.preventDefault();
+      confirmOpenLink(href);
+    });
+
+    container.append(link);
+
+    lastIndex = start + raw.length;
+  }
+
+  if (lastIndex < text.length) {
+    container.append(text.slice(lastIndex));
+  }
+}
+
+function confirmOpenLink(href) {
+  let host = href;
+
+  try {
+    host = new URL(href).hostname;
+  } catch {
+    // tetap pakai href penuh
+  }
+
+  const box = document.createElement("div");
+
+  box.style.display = "grid";
+  box.style.gap = "6px";
+
+  const domain = document.createElement("div");
+
+  domain.textContent = host;
+  domain.style.cssText = "font-weight:700;word-break:break-all;";
+
+  const full = document.createElement("div");
+
+  full.textContent = href;
+  full.style.cssText =
+    "font-size:12px;color:var(--muted);word-break:break-all;";
+
+  box.append(domain, full);
+
+  openModal({
+    title: "Buka tautan?",
+    text:
+      "Anda akan membuka situs di luar SimpleChat. Hati-hati dengan " +
+      "tautan dari orang yang tidak dikenal.",
+    content: box,
+    actions: [
+      {
+        label: "Buka",
+        kind: "primary",
+        onClick: () => {
+          window.open(href, "_blank", "noopener,noreferrer");
+        }
+      },
+      { label: "Batal", kind: "ghost" }
+    ]
+  });
+}
+
+
+// ==========================================
+// INDIKATOR "SEDANG MENGETIK"
+// ==========================================
+
+// Dikirim lewat Realtime Broadcast: tidak disimpan di database.
+function sendTyping(isTyping) {
+  if (!activeChannel || !activeConversationId || !activeProfile) return;
+
+  if (
+    isBlockActive(blocksByMe.get(activeProfile.id)) ||
+    isBlockActive(blocksOnMe.get(activeProfile.id))
+  ) {
+    return;
+  }
+
+  activeChannel.send({
+    type: "broadcast",
+    event: "typing",
+    payload: { user_id: currentUser.id, typing: isTyping }
+  });
+}
+
+// Teks di bawah nama pada header chat.
+function setTypingIndicator(on) {
+  const sub = $("active-username")?.parentElement?.querySelector(".muted");
+
+  clearTimeout(typingHideTimer);
+
+  if (!sub) return;
+
+  if (on) {
+    sub.textContent = "sedang mengetik...";
+    sub.style.color = "var(--accent-text)";
+
+    // Pengaman jika sinyal "berhenti" tidak sampai.
+    typingHideTimer = setTimeout(() => setTypingIndicator(false), 4500);
+  } else {
+    sub.textContent = "Percakapan pribadi";
+    sub.style.color = "";
+  }
+}
+
+function handleTyping(data) {
+  if (!data || data.user_id === currentUser.id) return;
+  if (!activeProfile || data.user_id !== activeProfile.id) return;
+
+  setTypingIndicator(Boolean(data.typing));
+}
+
+messageInput.addEventListener("input", () => {
+  clearTimeout(typingStopTimer);
+
+  // Kolom dikosongkan: langsung beri tahu berhenti mengetik.
+  if (!messageInput.value.trim()) {
+    if (lastTypingSentAt) sendTyping(false);
+
+    lastTypingSentAt = 0;
+    return;
+  }
+
+  const now = Date.now();
+
+  // Maksimal satu sinyal tiap 2,5 detik.
+  if (now - lastTypingSentAt > 2500) {
+    sendTyping(true);
+    lastTypingSentAt = now;
+  }
+
+  typingStopTimer = setTimeout(() => {
+    sendTyping(false);
+    lastTypingSentAt = 0;
+  }, 3000);
+});
 
 
 // ==========================================
