@@ -3258,6 +3258,63 @@ messageInput.addEventListener("input", () => {
 
 
 // ==========================================
+// HEADER CHAT: IKON KEMBALI & MENU TITIK TIGA
+// ==========================================
+
+// Ikon kembali: panah tebal dengan ekor pendek (menggantikan "←").
+const backButton = $("back-button");
+
+if (backButton) {
+  backButton.innerHTML =
+    '<svg viewBox="0 0 24 24" width="26" height="26" fill="none" ' +
+    'stroke="currentColor" stroke-width="3" stroke-linecap="round" ' +
+    'stroke-linejoin="round" aria-hidden="true">' +
+    '<path d="M13 5 6 12l7 7"/><path d="M6 12h10"/></svg>';
+
+  backButton.style.padding = "8px 10px";
+}
+
+// Tombol titik tiga di pojok kanan atas: menu yang sama dengan tekan lama di list.
+const chatHeaderBar = document.querySelector(".chat-header");
+
+if (chatHeaderBar && !$("chat-menu-button")) {
+  const moreButton = document.createElement("button");
+
+  moreButton.id = "chat-menu-button";
+  moreButton.type = "button";
+  moreButton.className = "icon-button";
+  moreButton.title = "Menu obrolan";
+  moreButton.setAttribute("aria-label", "Menu obrolan");
+  moreButton.style.marginLeft = "auto";
+  moreButton.style.padding = "8px 10px";
+
+  moreButton.innerHTML =
+    '<svg viewBox="0 0 24 24" width="24" height="24" fill="currentColor" ' +
+    'aria-hidden="true"><circle cx="12" cy="5" r="2"/>' +
+    '<circle cx="12" cy="12" r="2"/><circle cx="12" cy="19" r="2"/></svg>';
+
+  moreButton.addEventListener("click", (event) => {
+    // Cegah klik ini langsung menutup menu yang baru dibuka.
+    event.stopPropagation();
+
+    if (!activeConversationId || !activeProfile) return;
+
+    const rect = moreButton.getBoundingClientRect();
+
+    // x = lebar layar -> menu otomatis rata kanan di dalam layar.
+    openChatMenu(
+      window.innerWidth,
+      rect.bottom + 4,
+      activeConversationId,
+      activeProfile
+    );
+  });
+
+  chatHeaderBar.append(moreButton);
+}
+
+
+// ==========================================
 // GANTI USERNAME
 // ==========================================
 
