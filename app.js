@@ -14,7 +14,8 @@ const MAX_MESSAGE_LENGTH = 20000;
 // Ikon SVG (konstanta statis, bukan input pengguna).
 const ICONS = {
   pin: '<path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/>',
-  ban: '<circle cx="12" cy="12" r="10"/><path d="m4.9 4.9 14.2 14.2"/>'
+  ban: '<circle cx="12" cy="12" r="10"/><path d="m4.9 4.9 14.2 14.2"/>',
+  close: '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>'
 };
 
 function svgIcon(name, size = 16) {
@@ -65,6 +66,10 @@ let markReadTimer = null;
 
 // ID pengguna yang memiliki Lencana Terverifikasi.
 let verifiedUsers = new Set();
+
+// Balas pesan: pesan yang sedang dibalas & cache pesan percakapan aktif.
+let replyTarget = null;
+let messageCache = new Map();
 
 const BLOCK_DURATIONS = [
   { label: "30 Detik", seconds: 30 },
@@ -882,6 +887,7 @@ async function openConversation(conversationId, profile) {
 
   activeConversationId = conversationId;
   activeProfile = profile;
+  clearReply();
 
   renderActiveName();
 
@@ -930,6 +936,12 @@ async function openConversation(conversationId, profile) {
         // Event DELETE tidak bisa difilter, jadi cukup hapus
         // dari layar kalau pesannya memang sedang tampil.
         removeMessageElement(payload.old?.id);
+        markQuotesDeleted(payload.old?.id);
+
+        if (replyTarget && replyTarget.id === payload.old?.id) {
+          clearReply();
+          toast("Pesan yang Anda balas telah dihapus.");
+        }
       }
     )
     .on(
@@ -978,7 +990,7 @@ async function loadMessages() {
 
   const { data, error } = await db
     .from("messages")
-    .select("id, conversation_id, sender_id, content, created_at")
+    .select("*")
     .eq("conversation_id", activeConversationId)
     .order("created_at", {
       ascending: true
@@ -1004,6 +1016,8 @@ async function loadMessages() {
     (hiddenRows || []).map((row) => row.message_id)
   );
 
+  messageCache = new Map(data.map((message) => [message.id, message]));
+
   data.forEach(appendMessage);
 
   box.scrollTop = box.scrollHeight;
@@ -1021,6 +1035,8 @@ function appendMessage(message) {
   ) {
     return;
   }
+
+  messageCache.set(message.id, message);
 
   if (hiddenMessageIds.has(message.id)) return;
 
@@ -1054,6 +1070,11 @@ function appendMessage(message) {
 
   time.className = "message-time";
   time.textContent = formatTime(message.created_at);
+
+  // Kutipan pesan yang dibalas (di atas isi pesan).
+  if (message.reply_to_id) {
+    bubble.append(buildQuote(message.reply_to_id));
+  }
 
   bubble.append(content, time);
 
@@ -1118,9 +1139,10 @@ $("message-form").addEventListener("submit", async (event) => {
       .insert({
         conversation_id: activeConversationId,
         sender_id: currentUser.id,
-        content
+        content,
+        ...(replyTarget ? { reply_to_id: replyTarget.id } : {})
       })
-      .select("id, conversation_id, sender_id, content, created_at")
+      .select("*")
       .single();
 
     if (error) throw error;
@@ -1128,6 +1150,7 @@ $("message-form").addEventListener("submit", async (event) => {
     // Immediately display the confirmed database response.
     // Realtime duplicate is prevented by appendMessage().
     appendMessage(savedMessage);
+    clearReply();
 
     input.value = "";
     autoResizeInput();
@@ -1243,6 +1266,8 @@ function positionMenu(menu, x, y) {
 
 function openMessageMenu(event, message) {
   closeAllMenus();
+
+  addMenuItem(messageMenu, "Balas", () => setReplyTarget(message));
 
   addMenuItem(messageMenu, "Salin", () => copyMessage(message));
 
@@ -1363,6 +1388,9 @@ async function deleteMessageForEveryone(message) {
     }
 
     removeMessageElement(message.id);
+    markQuotesDeleted(message.id);
+
+    if (replyTarget && replyTarget.id === message.id) clearReply();
     scheduleInboxRefresh();
 
   } catch (error) {
@@ -1622,6 +1650,7 @@ function applyChatBlockState() {
   input.disabled = true;
   sendButton.disabled = true;
   input.placeholder = "Obrolan sedang diblokir";
+  clearReply();
 
   closeAllMenus();
 }
@@ -1638,6 +1667,8 @@ async function closeActiveChat() {
   otherLastReadAt = null;
   readStateKnown = false;
   clearTimeout(markReadTimer);
+  clearReply();
+  messageCache = new Map();
 
   $("messages").replaceChildren();
   $("active-chat").classList.add("hidden");
@@ -2825,6 +2856,195 @@ async function openNotifyModal() {
 }
 
 $("notify-button")?.addEventListener("click", openNotifyModal);
+
+
+// ==========================================
+// BALAS PESAN (REPLY)
+// ==========================================
+
+function quoteSnippet(text, max = 120) {
+  const flat = String(text ?? "").replace(/\s+/g, " ").trim();
+
+  return flat.length > max ? flat.slice(0, max) + "…" : flat;
+}
+
+function quoteAuthor(senderId) {
+  if (senderId === currentUser.id) return "Anda";
+
+  return activeProfile ? displayName(activeProfile) : "Lawan chat";
+}
+
+// Bar "Membalas ..." di atas kolom pesan (dibuat lewat JS, tanpa ubah HTML).
+const replyBar = document.createElement("div");
+
+replyBar.className = "reply-bar hidden";
+replyBar.style.cssText =
+  "display:flex;align-items:center;gap:10px;padding:8px clamp(12px,4vw,45px);" +
+  "background:var(--panel);border-top:1px solid var(--line);";
+
+$("message-form").parentNode.insertBefore(replyBar, $("message-form"));
+
+function renderReplyBar() {
+  replyBar.replaceChildren();
+
+  if (!replyTarget) {
+    replyBar.classList.add("hidden");
+    return;
+  }
+
+  const box = document.createElement("div");
+
+  box.style.cssText =
+    "flex:1;min-width:0;border-left:3px solid var(--green);padding-left:10px;";
+
+  const name = document.createElement("div");
+
+  name.textContent = "Membalas " + quoteAuthor(replyTarget.sender_id);
+  name.style.cssText =
+    "font-weight:700;font-size:12px;color:var(--accent-text);";
+
+  const snippet = document.createElement("div");
+
+  snippet.textContent = quoteSnippet(replyTarget.content, 100);
+  snippet.style.cssText =
+    "font-size:13px;color:var(--muted);overflow:hidden;white-space:nowrap;" +
+    "text-overflow:ellipsis;";
+
+  box.append(name, snippet);
+
+  const close = document.createElement("button");
+
+  close.type = "button";
+  close.className = "icon-button";
+  close.setAttribute("aria-label", "Batal membalas");
+  close.append(svgIcon("close", 18));
+  close.addEventListener("click", clearReply);
+
+  replyBar.append(box, close);
+  replyBar.classList.remove("hidden");
+}
+
+function setReplyTarget(message) {
+  replyTarget = {
+    id: message.id,
+    sender_id: message.sender_id,
+    content: message.content
+  };
+
+  renderReplyBar();
+  $("message-input").focus();
+}
+
+function clearReply() {
+  replyTarget = null;
+  renderReplyBar();
+}
+
+$("message-input").addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && replyTarget) clearReply();
+});
+
+// Kutipan di dalam bubble pesan.
+function buildQuote(replyId) {
+  const quote = document.createElement("div");
+
+  quote.className = "reply-quote";
+  quote.dataset.replyId = replyId;
+  quote.style.cssText =
+    "background:rgba(127,127,127,.16);border-left:3px solid var(--green);" +
+    "border-radius:6px;padding:5px 8px;margin-bottom:6px;cursor:pointer;" +
+    "overflow:hidden;font-size:13px;line-height:1.35;";
+
+  quote.addEventListener("click", (event) => {
+    event.stopPropagation();
+    jumpToMessage(replyId);
+  });
+
+  fillQuote(quote, replyId);
+
+  return quote;
+}
+
+async function fillQuote(quote, replyId) {
+  let original = messageCache.get(replyId);
+
+  if (!original) {
+    quote.textContent = "Memuat...";
+
+    const { data } = await db
+      .from("messages")
+      .select("id, sender_id, content")
+      .eq("id", replyId)
+      .maybeSingle();
+
+    original = data || null;
+
+    if (original) messageCache.set(replyId, original);
+  }
+
+  renderQuoteContent(quote, original);
+}
+
+function renderQuoteContent(quote, original) {
+  quote.replaceChildren();
+
+  if (!original) {
+    const gone = document.createElement("div");
+
+    gone.textContent = "Pesan telah dihapus";
+    gone.style.cssText = "font-style:italic;opacity:.75;";
+
+    quote.append(gone);
+    return;
+  }
+
+  const author = document.createElement("div");
+
+  author.textContent = quoteAuthor(original.sender_id);
+  author.style.cssText = "font-weight:700;font-size:12px;opacity:.9;";
+
+  const text = document.createElement("div");
+
+  text.textContent = quoteSnippet(original.content, 160);
+  text.style.cssText =
+    "opacity:.85;display:-webkit-box;-webkit-line-clamp:2;" +
+    "-webkit-box-orient:vertical;overflow:hidden;white-space:normal;";
+
+  quote.append(author, text);
+}
+
+// Pesan asli dihapus untuk semua orang -> kutipan berubah.
+function markQuotesDeleted(messageId) {
+  if (!messageId) return;
+
+  messageCache.delete(messageId);
+
+  $("messages")
+    .querySelectorAll(`.reply-quote[data-reply-id="${CSS.escape(messageId)}"]`)
+    .forEach((quote) => renderQuoteContent(quote, null));
+}
+
+// Ketuk kutipan -> loncat ke pesan asli dan beri sorotan sebentar.
+function jumpToMessage(messageId) {
+  const target = $("messages").querySelector(
+    `[data-message-id="${CSS.escape(messageId)}"]`
+  );
+
+  if (!target) {
+    toast("Pesan asli tidak ditemukan.");
+    return;
+  }
+
+  target.scrollIntoView({ behavior: "smooth", block: "center" });
+
+  target.style.outline = "2px solid var(--green)";
+  target.style.outlineOffset = "2px";
+
+  setTimeout(() => {
+    target.style.outline = "";
+    target.style.outlineOffset = "";
+  }, 1300);
+}
 
 
 // ==========================================
