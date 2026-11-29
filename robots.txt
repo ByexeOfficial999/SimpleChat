@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://byexeofficial999.github.io/SimpleChat/sitemap.xml
