@@ -76,6 +76,7 @@ let spotlightOverlay = null;
 let spotlightBubble = null;
 let spotlightSaved = null;
 let spotlightOpenedAt = 0;
+let spotlightClean = false;
 
 // Indikator "sedang mengetik".
 let typingStopTimer = null;
@@ -1114,7 +1115,14 @@ function appendMessage(message) {
     if ($("messages").classList.contains("blurred")) return;
 
     event.stopPropagation();
-    openMessageMenu(event, message);
+
+    // Pesan sedang disorot: ketukan menutupnya.
+    if (spotlightBubble) {
+      closeAllMenus();
+      return;
+    }
+
+    openMessageMenu(event, message, bubble);
   });
 
   box.append(bubble);
@@ -1250,20 +1258,21 @@ const chatMenu = document.createElement("div");
 chatMenu.className = "message-menu hidden";
 document.body.append(chatMenu);
 
-function closeAllMenus() {
+function closeAllMenus(keepSpotlight = false) {
   [messageMenu, chatMenu].forEach((menu) => {
     menu.classList.add("hidden");
     menu.replaceChildren();
   });
 
-  removeSpotlight();
+  // Strict: fungsi ini juga dipakai sebagai event listener (argumen = Event).
+  if (keepSpotlight !== true) removeSpotlight();
 }
 
 function closeMessageMenu() {
   closeAllMenus();
 }
 
-function addMenuItem(menu, label, handler, danger = false) {
+function addMenuItem(menu, label, handler, danger = false, keepSpotlight = false) {
   const button = document.createElement("button");
 
   button.type = "button";
@@ -1272,7 +1281,7 @@ function addMenuItem(menu, label, handler, danger = false) {
   if (danger) button.classList.add("danger");
 
   button.addEventListener("click", async () => {
-    closeAllMenus();
+    closeAllMenus(keepSpotlight);
     await handler();
   });
 
@@ -1307,6 +1316,17 @@ function openMessageMenu(event, message, spotlightTarget = null) {
 
   addMenuItem(messageMenu, "Salin", () => copyMessage(message));
 
+  // Mode tampilan bersih (tanpa menu) untuk tangkapan layar.
+  if (spotlightTarget) {
+    addMenuItem(
+      messageMenu,
+      "Spotlight Effect",
+      enterCleanSpotlight,
+      false,
+      true
+    );
+  }
+
   addMenuItem(
     messageMenu,
     "Hapus untuk saya",
@@ -1339,10 +1359,11 @@ function openMessageMenu(event, message, spotlightTarget = null) {
 }
 
 document.addEventListener("click", (event) => {
-  if (
-    !messageMenu.contains(event.target) &&
-    !chatMenu.contains(event.target)
-  ) {
+  // composedPath() dihitung saat klik dimulai, jadi tetap benar walau tombol
+  // menu sudah dilepas dari halaman oleh pengendalinya sendiri.
+  const path = event.composedPath();
+
+  if (!path.includes(messageMenu) && !path.includes(chatMenu)) {
     closeAllMenus();
   }
 });
@@ -3380,7 +3401,7 @@ function showSpotlight(bubble) {
   overlay.addEventListener("click", (event) => {
     event.stopPropagation();
 
-    if (Date.now() - spotlightOpenedAt < 500) return;
+    if (!spotlightClean && Date.now() - spotlightOpenedAt < 500) return;
 
     closeAllMenus();
   });
@@ -3428,6 +3449,102 @@ function removeSpotlight() {
   spotlightOverlay = null;
   spotlightBubble = null;
   spotlightSaved = null;
+  spotlightClean = false;
+}
+
+// Menu disembunyikan; pesan menyala di atas latar blur + bar emoji ala iPhone.
+function enterCleanSpotlight() {
+  if (!spotlightBubble || !spotlightOverlay) return;
+
+  spotlightClean = true;
+
+  const animate = !prefersReducedMotion.matches;
+
+  if (animate) {
+    spotlightBubble.style.transform = "scale(1.05)";
+  }
+
+  // ===== BAR EMOJI =====
+  const emojiBar = document.createElement("div");
+  emojiBar.className = "spotlight-emoji-bar";
+
+  // Cegah tap pada bar menutup spotlight
+  emojiBar.addEventListener("click", (e) => e.stopPropagation());
+  emojiBar.addEventListener("touchstart", (e) => e.stopPropagation(), {
+    passive: true
+  });
+
+  const EMOJIS = ["👍", "❤️", "😂", "😮", "😢", "🙏"];
+
+  EMOJIS.forEach((emoji) => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "spotlight-emoji-btn";
+    btn.textContent = emoji;
+
+    btn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      navigator.vibrate?.(15);
+
+      // Efek "pantul" singkat pada bubble (kosmetik)
+      spotlightBubble.style.transition = "transform .15s ease";
+      spotlightBubble.style.transform = "scale(1.02)";
+
+      setTimeout(() => {
+        spotlightBubble.style.transform = animate ? "scale(1.05)" : "";
+      }, 150);
+
+      toast(emoji + " Reaksi (demo)");
+    });
+
+    emojiBar.append(btn);
+  });
+
+  const plusBtn = document.createElement("button");
+  plusBtn.type = "button";
+  plusBtn.className = "spotlight-emoji-btn plus";
+  plusBtn.innerHTML =
+    '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" ' +
+    'stroke="currentColor" stroke-width="2.5" stroke-linecap="round">' +
+    '<path d="M12 5v14M5 12h14"/></svg>';
+
+  plusBtn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    navigator.vibrate?.(10);
+    toast("Pilih emoji lain (demo)");
+  });
+
+  emojiBar.append(plusBtn);
+  spotlightOverlay.append(emojiBar);
+
+  // Posisikan bar tepat di atas bubble (atau di bawah jika tidak muat)
+  requestAnimationFrame(() => {
+    const rect = spotlightBubble.getBoundingClientRect();
+    const barW = emojiBar.offsetWidth;
+    const barH = emojiBar.offsetHeight;
+    const margin = 8;
+
+    let left = rect.left + rect.width / 2 - barW / 2;
+    left = Math.max(margin, Math.min(left, window.innerWidth - barW - margin));
+
+    let top = rect.top - barH - 12;
+    if (top < margin) top = rect.bottom + 12;
+
+    emojiBar.style.left = left + "px";
+    emojiBar.style.top = top + "px";
+
+    requestAnimationFrame(() => emojiBar.classList.add("visible"));
+  });
+
+  // Petunjuk singkat
+  const hint = document.createElement("div");
+  hint.className = "spotlight-hint";
+  hint.textContent = "Ketuk di mana saja untuk menutup";
+  spotlightOverlay.append(hint);
+
+  setTimeout(() => {
+    hint.style.opacity = "0";
+  }, 2000);
 }
 
 // Menu di bawah pesan (atau di atasnya jika tidak muat), rata sisi pesan.
