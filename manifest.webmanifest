@@ -1,0 +1,14 @@
+{
+  "name": "SimpleChat",
+  "short_name": "SimpleChat",
+  "description": "Ngobrol pribadi langsung dari browser.",
+  "lang": "id",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#101a20",
+  "theme_color": "#101a20",
+  "icons": [
+    { "src": "SimpleChat.png", "sizes": "any", "type": "image/png", "purpose": "any" }
+  ]
+}
