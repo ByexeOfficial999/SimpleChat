@@ -3467,8 +3467,8 @@ function showSpotlight(bubble) {
 
   overlay.className = "message-spotlight";
   overlay.style.cssText =
-    "position:fixed;inset:0;z-index:40;background:rgba(0,0,0,.5);" +
-    "backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);";
+    "position:fixed;inset:0;z-index:40;background:rgba(0,0,0,.2);" +
+    "backdrop-filter:blur(3px);-webkit-backdrop-filter:blur(3px);";
 
   const animate = !prefersReducedMotion.matches;
 
