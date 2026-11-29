@@ -1380,6 +1380,86 @@ $("messages").addEventListener("scroll", closeAllMenus);
 $("conversation-list").addEventListener("scroll", closeAllMenus);
 window.addEventListener("resize", closeAllMenus);
 
+function enterSpotlightMode(message, bubble) {
+  try {
+    showSpotlight(bubble);
+    addSpotlightEmojiBar();
+
+    requestAnimationFrame(() => {
+      openMessageMenu({ clientX: 0, clientY: 0 }, message, bubble);
+    });
+  } catch (err) {
+    console.error("enterSpotlightMode error:", err);
+    toast("Error: " + (err?.message || "unknown"));
+  }
+}
+
+function addSpotlightEmojiBar() {
+  if (!spotlightOverlay || !spotlightBubble) return;
+
+  const emojiBar = document.createElement("div");
+  emojiBar.className = "spotlight-emoji-bar";
+
+  emojiBar.addEventListener("click", (e) => e.stopPropagation());
+  emojiBar.addEventListener("touchstart", (e) => e.stopPropagation(), {
+    passive: true
+  });
+
+  const EMOJIS = ["👍", "❤️", "😂", "😮", "😢", "🙏"];
+
+  EMOJIS.forEach((emoji) => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "spotlight-emoji-btn";
+    btn.textContent = emoji;
+
+    btn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      navigator.vibrate?.(15);
+      toast(emoji + " Reaksi (demo)");
+    });
+
+    emojiBar.append(btn);
+  });
+
+  const plusBtn = document.createElement("button");
+  plusBtn.type = "button";
+  plusBtn.className = "spotlight-emoji-btn plus";
+  plusBtn.innerHTML =
+    '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" ' +
+    'stroke="currentColor" stroke-width="2.5" stroke-linecap="round">' +
+    '<path d="M12 5v14M5 12h14"/></svg>';
+
+  plusBtn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    navigator.vibrate?.(10);
+    toast("Pilih emoji lain (demo)");
+  });
+
+  emojiBar.append(plusBtn);
+  spotlightOverlay.append(emojiBar);
+
+  requestAnimationFrame(() => {
+    if (!spotlightBubble) return;
+
+    const rect = spotlightBubble.getBoundingClientRect();
+    const barW = emojiBar.offsetWidth;
+    const barH = emojiBar.offsetHeight;
+    const margin = 8;
+
+    let left = rect.left + rect.width / 2 - barW / 2;
+    left = Math.max(margin, Math.min(left, window.innerWidth - barW - margin));
+
+    let top = rect.top - barH - 12;
+    if (top < margin) top = rect.bottom + 12;
+
+    emojiBar.style.left = left + "px";
+    emojiBar.style.top = top + "px";
+
+    requestAnimationFrame(() => emojiBar.classList.add("visible"));
+  });
+}
+
 function removeMessageElement(messageId) {
   if (!messageId) return;
 
